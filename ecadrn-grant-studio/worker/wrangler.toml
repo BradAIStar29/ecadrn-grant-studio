@@ -18,3 +18,9 @@ ALLOWED_ORIGIN = "https://bradaistar29.github.io"
 [[kv_namespaces]]
 binding = "AI_CONFIG"
 id = "b4307708c7ea4780820594251d626464"
+
+# Workers AI — free plan includes 10,000 Neurons/day (resets 00:00 UTC) and
+# needs NO API key: the binding is the credential. Used as the final fallback
+# tier in the model chain (worker/src/index.ts runWorkersAIGeneration).
+[ai]
+binding = "AI"

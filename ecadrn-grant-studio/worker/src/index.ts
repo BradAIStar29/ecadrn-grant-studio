@@ -14,6 +14,9 @@ export interface Env {
   GROQ_API_KEY?: string;
   CEREBRAS_API_KEY?: string;
   OPENROUTER_API_KEY?: string;
+  // Cloudflare Workers AI binding (wrangler.toml `[ai]`). Free plan includes
+  // 10,000 Neurons/day and needs NO API key — used as the final fallback.
+  AI?: any;
 }
 
 // Firebase public keys for JWT signature verification (cached by jose)
@@ -140,6 +143,44 @@ async function runExternalGeneration(
   const d: any = await res.json();
   const text = String(d?.choices?.[0]?.message?.content || '').trim();
   if (!text) throw new Error(`EMPTY_RESPONSE:${prov.id}`);
+  return text;
+}
+
+// ── Cloudflare Workers AI (free, keyless last resort) ────────────────────────
+// Workers AI is included in the Workers Free plan with a 10,000-Neuron/day
+// allocation (resets 00:00 UTC). It needs no API key — the `AI` binding in
+// wrangler.toml is enough — so it still serves requests when every Gemini tier
+// AND every keyed external provider is exhausted. gpt-oss-120b is free-tier
+// eligible (Kimi/GLM-5/DeepSeek frontier models require a paid plan or prepaid
+// AI Gateway credits, so they are deliberately not used here).
+const WORKERS_AI_MODEL = '@cf/openai/gpt-oss-120b';
+
+async function runWorkersAIGeneration(
+  env: Env,
+  prompt: string,
+  config: { temperature: number; maxTokens: number },
+  jsonMode: boolean
+): Promise<string> {
+  if (!env.AI) throw new Error('workers-ai: AI binding not configured');
+  const messages: any[] = [];
+  if (jsonMode) {
+    messages.push({ role: 'system', content: 'Respond with ONLY valid JSON. No markdown, no code fences, no preamble. Start with { or [ and end with } or ].' });
+  }
+  messages.push({ role: 'user', content: prompt });
+
+  const runPromise: Promise<any> = (env.AI as any).run(WORKERS_AI_MODEL, {
+    messages,
+    temperature: config.temperature,
+    max_tokens: Math.min(config.maxTokens, 8192),
+  });
+  runPromise.catch((err: any) => console.warn('Workers AI completed/failed after timeout:', err?.message || err));
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    setTimeout(() => reject(new Error('TIMEOUT')), 90000);
+  });
+  const res: any = await Promise.race([runPromise, timeoutPromise]);
+
+  const text = String(res?.response ?? res?.choices?.[0]?.message?.content ?? '').trim();
+  if (!text) throw new Error('EMPTY_RESPONSE:workers-ai');
   return text;
 }
 
@@ -2541,6 +2582,22 @@ export default {
             }
           }
           if (resultText) break;
+        }
+      }
+
+      // Truly last resort: Cloudflare Workers AI (free 10k Neurons/day, no key).
+      if (!resultText && env.AI) {
+        for (const jsonMode of [true, false]) {
+          try {
+            resultText = await runWorkersAIGeneration(env, prompt, config, jsonMode);
+            servedModel = 'Cloudflare Workers AI (gpt-oss-120b)';
+            usedFallback = true;
+            console.log(`Served "${action}" from Cloudflare Workers AI after Gemini tiers failed`);
+            break;
+          } catch (err: any) {
+            lastError = err?.message || String(err);
+            console.error(`Workers AI failed for "${action}": ${lastError}`);
+          }
         }
       }
 
