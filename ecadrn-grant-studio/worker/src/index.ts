@@ -659,7 +659,7 @@ HOW TO USE THE WINNING EXAMPLES:
 TASK: Write a complete 9-section grant proposal for the organization below, tailored precisely to the grant opportunity provided.
 
 ORGANIZATION PROFILE:
-${JSON.stringify(data.orgProfile)}
+${safeTruncateContext(data.orgProfile, 4000)}
 
 GRANT OPPORTUNITY:
 Title: ${data.grantTitle}
@@ -777,7 +777,7 @@ FUNDER PRIORITIES: ${data.funderPriorities || 'Not specified'}
 GRANT DESCRIPTION: ${data.funderDescription || 'Not specified'}
 DEADLINE: ${data.deadline || 'Not specified'}
 
-ORGANIZATION: ${JSON.stringify(data.orgProfile)}
+ORGANIZATION: ${safeTruncateContext(data.orgProfile, 4000)}
 
 OTHER SECTIONS ALREADY WRITTEN (for continuity — do not repeat their content or contradict them):
 ${JSON.stringify(data.existingSections || {}).slice(0, 6000)}
@@ -883,7 +883,7 @@ OUTPUT FORMAT — Respond ONLY with this exact JSON (strictly valid, no markdown
       if (data.documentType === 'loi') return `You are ECADRN's senior grant writer. You are writing a LETTER OF INQUIRY (LOI) — a short, specific, two-page letter introducing ECADRN and asking a program officer for permission to submit a full proposal.
 
 ORGANIZATION: ECADRN (Early Career ADR Network, ecadrn.org)
-${JSON.stringify(data.orgProfile)}
+${safeTruncateContext(data.orgProfile, 4000)}
 
 GRANT OPPORTUNITY (fully researched):
 Title: ${data.grantTitle}
@@ -931,7 +931,7 @@ OUTPUT FORMAT — respond ONLY with this exact JSON:
       return `You are ECADRN's elite grant writer — a senior fundraising strategist who writes proposals that win. You are writing the COMPLETE, FINAL, SUBMISSION-READY grant proposal for this opportunity.
 
 ORGANIZATION: ECADRN
-${JSON.stringify(data.orgProfile)}
+${safeTruncateContext(data.orgProfile, 4000)}
 
 GRANT OPPORTUNITY (fully researched):
 Title: ${data.grantTitle}
@@ -1023,7 +1023,7 @@ Relationship stage: ${data.relationshipStage || 'Prospect'}
 Notes: ${data.funderNotes || 'None supplied'}
 
 APPLYING ORGANIZATION:
-${JSON.stringify(data.orgProfile)}
+${safeTruncateContext(data.orgProfile, 4000)}
 
 ECADRN MISSION: Equity Center for Alternative Dispute Resolution & Negotiation — supports early-career ADR professionals through structural equity, trauma-informed mediation, peer networks, access to justice, restorative circle spaces, and professional empowerment.
 
@@ -1058,7 +1058,7 @@ OUTPUT FORMAT — Respond ONLY with this exact JSON. No preamble. No markdown fe
       return `You are a federal grants analyst for a nonprofit grant studio. Below is a list of REAL, CURRENTLY OPEN federal grant opportunities pulled live from Grants.gov (already verified — you do NOT need to search the web).
 
 ORGANIZATION PROFILE:
-${JSON.stringify(data.orgProfile)}
+${safeTruncateContext(data.orgProfile, 4000)}
 
 TASK: For EACH grant below, evaluate its fit with the organization's mission and programs. Score it from 0-100 for mission alignment.
 
@@ -1084,7 +1084,7 @@ ${JSON.stringify(data.realGrants)}`;
       ? `You are a nonprofit partnerships strategist for a small 501(c)(3). Below is a list of REAL, IRS-REGISTERED organizations pulled live from ProPublica Nonprofit Explorer (already verified — you do NOT need to search the web, and you have no search tool).
 
 ORGANIZATION PROFILE:
-${JSON.stringify(data.orgProfile)}
+${safeTruncateContext(data.orgProfile, 4000)}
 
 TASK: For EACH organization below, evaluate its potential as an academic partner or funder for the organization's mission (ADR / mediation / conflict resolution / access to justice / early-career professional development). These are educational institutions (universities, colleges, law schools, institutes — NTEE B-codes confirm education). They typically fund through: research grants, clinical program partnerships, fellowships, community engagement grants, speaker/program sponsorships, and joint initiatives — flag which are LIKELY routes based ONLY on the real data provided (name, NTEE code, financials).
 
@@ -1109,7 +1109,7 @@ ${JSON.stringify(data.realFoundations)}`
       : `You are a nonprofit fundraising strategist for a small 501(c)(3). Below is a list of REAL, IRS-REGISTERED organizations pulled live from ProPublica Nonprofit Explorer (already verified — you do NOT need to search the web, and you have no search tool).
 
 ORGANIZATION PROFILE:
-${JSON.stringify(data.orgProfile)}
+${safeTruncateContext(data.orgProfile, 4000)}
 
 TASK: For EACH organization below, evaluate its potential as a grant funder for the organization's mission (ADR / mediation / conflict resolution / access to justice / early-career professional development). Many of these will be grantmaking foundations (private foundations have IRS foundation code 03/04); some may be peer nonprofits — flag which is which.
 
@@ -1149,7 +1149,7 @@ SEARCH INSTRUCTIONS:
 9. Search for bar foundation grants in states relevant to the geographic focus
 
 ORGANIZATION PROFILE:
-${JSON.stringify(data.orgProfile)}
+${safeTruncateContext(data.orgProfile, 4000)}
 
 SEARCH PARAMETERS:
 Focus areas: ${data.focusAreas}
@@ -1760,10 +1760,12 @@ GRANT PIPELINE:
 ${JSON.stringify(data.grants || []).slice(0, 10000)}
 
 ORGANIZATION CONTEXT:
-${JSON.stringify(data.orgProfile || {}).slice(0, 2000)}
+Mission: ${data.orgMission || data.orgProfile?.missionStatement || '(not provided)'}
+Focus areas: ${data.orgFocusAreas || (Array.isArray(data.orgProfile?.focusAreas) ? data.orgProfile.focusAreas.join(', ') : '') || '(not provided)'}
+${data.orgProfile ? 'Full profile: ' + safeTruncateContext(data.orgProfile, 2000) : ''}
 
-CURRENT PROPOSAL COUNT: ${data.activeProposalCount || 0}
-TEAM CAPACITY: ${data.teamCapacity || 'small team, 1-2 grant writers'}
+CURRENT PROPOSAL COUNT: ${data.activeProposalCount ?? 'unknown'}
+TEAM CAPACITY: ${data.teamCapacity || 'unknown'}
 
 PRIORITIZATION FACTORS:
 1. Deadline urgency — how soon is the deadline? Can the proposal be written in time?
