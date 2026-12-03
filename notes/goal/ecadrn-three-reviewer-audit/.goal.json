@@ -14,7 +14,11 @@
     "At least the critical/high findings that are safe to fix were implemented and pushed with green CI",
     "Bradley received a summary of what each reviewer found and what was changed"
   ],
-  "completion_assessment": {},
+  "completion_assessment": {
+    "All three reviewer tasks returned findings with file:line evidence": "backend-review: 10 findings with file:line + backend-review.md; grant-review: 10 findings with file:line + grant-review.md; ux-review: 10 findings with quoted JSX + ux-review.md.",
+    "At least the critical/high findings that are safe to fix were implemented and pushed with green CI": "All 3 critical findings and 11 of 14 high findings shipped in 8114c74, 58af877, d99c7b8 (SSRF, email_verified, dead validators, Drive import, merge data loss, serial fetches, deadlines, eligibility code 07->12, closing-day deadlines, rationale/description loop, verified allowlist, missionFitScore, stage timestamps, saveProposal honesty, dead search box, deletes, CRM, pagination, mobile header). CI green on each. Not yet done: NOFO rubric ingestion (feature work), focus-trap rollout to remaining ",
+    "Bradley received a summary of what each reviewer found and what was changed": "Backend summary delivered after 8114c74; grant + UX findings and shipped fixes reported in the final message of this run."
+  },
   "tasks": [
     {
       "id": "backend-review",
@@ -83,9 +87,9 @@
       "success_when": {}
     }
   ],
-  "status": "review",
-  "state_revision": 10,
+  "status": "completed",
+  "state_revision": 11,
   "created_at": "2026-12-03T21:12:12.386955+00:00",
-  "updated_at": "2026-12-03T22:16:20.885522+00:00",
+  "updated_at": "2026-12-03T22:25:47.206832+00:00",
   "note_revision": ""
 }
