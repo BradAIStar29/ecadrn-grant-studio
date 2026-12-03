@@ -148,7 +148,11 @@ service cloud.firestore {
                         incoming().type is string && incoming().type.size() <= 40 &&
                         incoming().uploadedBy is string && incoming().uploadedBy.size() <= 200 &&
                         incoming().uploadedAt is string && incoming().uploadedAt.size() <= 40;
-        allow update: if isOrgMember(orgId) && isValidId(docId);
+        allow update: if isOrgMember(orgId) && isValidId(docId) &&
+                        incoming().uploadedBy == existing().uploadedBy &&
+                        incoming().uploadedAt == existing().uploadedAt &&
+                        incoming().name is string && incoming().name.size() > 0 && incoming().name.size() <= 300 &&
+                        incoming().type is string && incoming().type.size() <= 40;
         allow delete: if isOrgMember(orgId) && isValidId(docId);
       }
 
@@ -270,8 +274,12 @@ service cloud.firestore {
       match /savedSearches/{searchId} {
         allow get:    if isOrgMember(orgId) && isValidId(searchId);
         allow list:   if isOrgMember(orgId);
-        allow create: if isOrgMember(orgId) && isValidId(searchId);
-        allow update: if isOrgMember(orgId) && isValidId(searchId);
+        allow create: if isOrgMember(orgId) && isValidId(searchId) &&
+                        incoming().keys().hasAll(['name', 'createdAt']) &&
+                        incoming().name is string && incoming().name.size() > 0 && incoming().name.size() <= 200 &&
+                        incoming().createdAt is string && incoming().createdAt.size() <= 40;
+        allow update: if isOrgMember(orgId) && isValidId(searchId) &&
+                        incoming().name is string && incoming().name.size() > 0 && incoming().name.size() <= 200;
         allow delete: if isOrgMember(orgId) && isValidId(searchId);
       }
     }

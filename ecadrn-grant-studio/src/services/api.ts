@@ -86,11 +86,21 @@ export function setPreferredAIModel(id: string) {
 
 export async function callAI<T = any>(action: string, data: any): Promise<T> {
   const headers = await getAuthHeaders();
-  const response = await fetch(`${API_BASE_URL}/ai/${action}`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ ...data, model: getPreferredAIModel() }),
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/ai/${action}`, {
+      method: 'POST',
+      headers,
+      // Hard client-side ceiling: the worker chain has its own ~110s budget.
+      signal: AbortSignal.timeout(150_000),
+      body: JSON.stringify({ ...data, model: getPreferredAIModel() }),
+    });
+  } catch (e: any) {
+    if (e?.name === 'TimeoutError' || e?.name === 'AbortError') {
+      throw new Error('The AI took too long to respond. Please try again — the request was cancelled after 2.5 minutes.');
+    }
+    throw e;
+  }
 
   // Capture AI model status from response headers
   const aiModel = response.headers.get('X-AI-Model');

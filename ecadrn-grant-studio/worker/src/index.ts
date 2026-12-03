@@ -382,51 +382,56 @@ interface GrantsGovOpp {
 }
 
 async function fetchGrantsGov(keywords: string[], perKeyword = 15): Promise<GrantsGovOpp[]> {
-  const seen = new Map<string, GrantsGovOpp>();
   const today = new Date();
-  for (const kw of keywords) {
-    if (!kw || seen.size > 60) continue;
-    try {
-      const res = await fetch('https://api.grants.gov/v1/api/search2', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          keyword: kw,
-          oppStatuses: 'posted',
-          eligibilities: '07', // 501(c)(3) nonprofits only
-          rows: perKeyword,
-          startRecordNum: 0,
-        }),
-        signal: AbortSignal.timeout(15000),
-      });
-      if (!res.ok) { console.warn(`Grants.gov API ${res.status} for keyword "${kw}"`); continue; }
-      const d: any = await res.json();
-      const hits: any[] = d?.data?.oppHits || [];
-      for (const h of hits) {
-        if (!h?.number || !h?.title) continue;
-        // Drop expired opportunities (closeDate is MM/DD/YYYY)
-        let expired = false;
-        if (h.closeDate) {
-          const [mm, dd, yy] = String(h.closeDate).split('/');
-          const close = new Date(Number(yy), Number(mm) - 1, Number(dd));
-          if (close < today) expired = true;
-        }
-        if (expired) continue;
-        seen.set(String(h.number), {
-          id: String(h.id || ''),
-          number: String(h.number),
-          title: String(h.title),
-          agency: String(h.agency || h.agencyCode || 'Federal Agency'),
-          agencyCode: String(h.agencyCode || ''),
-          openDate: String(h.openDate || ''),
-          closeDate: String(h.closeDate || ''),
-          oppStatus: String(h.oppStatus || 'posted'),
-          cfda: Array.isArray(h.cfdaList) && h.cfdaList.length ? String(h.cfdaList[0]) : '',
-          url: h.id ? `https://www.grants.gov/search-results-detail/${h.id}` : `https://www.grants.gov/search-results-detail?oppNum=${h.number}`,
-        });
+  const clean = keywords.filter(Boolean);
+  // Parallel per-keyword fetches — serial fetching meant 5x15s worst case
+  // before the model was even called.
+  const settled = await Promise.allSettled(clean.map(async (kw) => {
+    const res = await fetch('https://api.grants.gov/v1/api/search2', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        keyword: kw,
+        oppStatuses: 'posted',
+        eligibilities: '07', // 501(c)(3) nonprofits only
+        rows: perKeyword,
+        startRecordNum: 0,
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) { console.warn(`Grants.gov API ${res.status} for keyword "${kw}"`); return [] as GrantsGovOpp[]; }
+    const d: any = await res.json();
+    const out: GrantsGovOpp[] = [];
+    for (const h of (d?.data?.oppHits || [])) {
+      if (!h?.number || !h?.title) continue;
+      // Drop expired opportunities (closeDate is MM/DD/YYYY)
+      if (h.closeDate) {
+        const [mm, dd, yy] = String(h.closeDate).split('/');
+        const close = new Date(Number(yy), Number(mm) - 1, Number(dd));
+        if (close < today) continue;
       }
-    } catch (err: any) {
-      console.warn(`Grants.gov fetch failed for keyword "${kw}": ${err?.message || err}`);
+      out.push({
+        id: String(h.id || ''),
+        number: String(h.number),
+        title: String(h.title),
+        agency: String(h.agency || h.agencyCode || 'Federal Agency'),
+        agencyCode: String(h.agencyCode || ''),
+        openDate: String(h.openDate || ''),
+        closeDate: String(h.closeDate || ''),
+        oppStatus: String(h.oppStatus || 'posted'),
+        cfda: Array.isArray(h.cfdaList) && h.cfdaList.length ? String(h.cfdaList[0]) : '',
+        url: h.id ? `https://www.grants.gov/search-results-detail/${h.id}` : `https://www.grants.gov/search-results-detail?oppNum=${h.number}`,
+      });
+    }
+    return out;
+  }));
+
+  const seen = new Map<string, GrantsGovOpp>();
+  for (const r of settled) {
+    if (r.status === 'rejected') { console.warn(`Grants.gov fetch failed: ${r.reason?.message || r.reason}`); continue; }
+    for (const o of r.value) {
+      if (seen.size >= 60) break;
+      if (!seen.has(o.number)) seen.set(o.number, o);
     }
   }
   return [...seen.values()];
@@ -514,29 +519,36 @@ async function fetchIRSFoundations(keywords: string[], institutionType: 'foundat
   const typeMarkers = isEdu
     ? ['university', 'college', 'school', 'institute', 'center', 'clinic', 'program', 'academy']
     : ['foundation', 'fund', 'trust'];
-  for (const kw of keywords.slice(0, 6)) {
+  // Parallel query fan-out — the old serial loop could take ~216s worst case
+  // (18 queries x 12s) before the model was even called.
+  const queryJobs = keywords.slice(0, 6).flatMap((kw) => {
     // Order-independent word matching ("peace and justice" matches
     // "Foundation For Justice And Peace")
     const words = kw.toLowerCase().split(/\s+/).filter(w => w && !STOP.has(w));
-    for (const q of queriesFor(kw)) {
-      try {
-        const res = await fetch(
-          `https://projects.propublica.org/nonprofits/api/v2/search.json?q=${encodeURIComponent(q)}`,
-          { signal: AbortSignal.timeout(12000) }
-        );
-        if (!res.ok) continue;
-        const d: any = await res.json();
-        for (const o of (d?.organizations || [])) {
-          const name = String(o?.name || '');
-          if (!o?.ein || !name) continue;
-          if (o.subseccd && String(o.subseccd) !== '3') continue; // 501(c)(3) only
-          const lname = name.toLowerCase();
-          if (!words.every(w => lname.includes(w))) continue;
-          if (!typeMarkers.some(m => lname.includes(m))) continue;
-          seen.set(String(o.ein), o);
-        }
-      } catch { /* skip query on failure */ }
+    return queriesFor(kw).map((q) => ({ words, q }));
+  });
+  const settledQueries = await Promise.allSettled(queryJobs.map(async ({ words, q }) => {
+    const res = await fetch(
+      `https://projects.propublica.org/nonprofits/api/v2/search.json?q=${encodeURIComponent(q)}`,
+      { signal: AbortSignal.timeout(12000) }
+    );
+    if (!res.ok) return [] as any[];
+    const d: any = await res.json();
+    const out: any[] = [];
+    for (const o of (d?.organizations || [])) {
+      const name = String(o?.name || '');
+      if (!o?.ein || !name) continue;
+      if (o.subseccd && String(o.subseccd) !== '3') continue; // 501(c)(3) only
+      const lname = name.toLowerCase();
+      if (!words.every(w => lname.includes(w))) continue;
+      if (!typeMarkers.some(m => lname.includes(m))) continue;
+      out.push(o);
     }
+    return out;
+  }));
+  for (const r of settledQueries) {
+    if (r.status !== 'fulfilled') continue;
+    for (const o of r.value) seen.set(String(o.ein), o);
   }
 
   // Fetch details for top candidates in parallel (cap: 10).
@@ -2411,6 +2423,8 @@ export default {
 
       let body: any;
       try {
+        const _cl = Number(request.headers.get('content-length') || 0);
+        if (_cl > 2_000_000) return json({ error: 'Request body too large (max 2 MB)' }, 413);
         body = await request.json();
       } catch {
         return json({ error: 'Invalid JSON payload in request body' }, 400);
@@ -2506,7 +2520,16 @@ export default {
       let activeTier = startTier;
       let usedFallback = false;
 
+      // Overall chain deadline: without it, 7 Gemini tiers + 3 external
+      // providers could run for many minutes and hang the request.
+      const chainDeadline = Date.now() + 110_000;
+
       for (let tier = startTier; tier < MODEL_TIERS.length && !resultText; tier++) {
+        if (Date.now() > chainDeadline) {
+          console.error(`AI chain deadline exceeded for "${action}" before tier ${tier}`);
+          lastError = lastError || 'AI chain deadline exceeded';
+          break;
+        }
         const tierMeta = MODEL_TIERS[tier];
         // Gemini 4 Hydrogen's free tier has no Google Search grounding. For a
         // search action, skip it entirely — a knowledge-only answer from the
@@ -2669,8 +2692,9 @@ export default {
         return json({ error: lastError || 'AI generation failed. Please try again.' }, 500);
       }
 
-      // If primary model worked, clear any stale fallback state
-      if (activeTier === 0) {
+      // Clear stale fallback state ONLY when the primary tier actually served —
+      // an external provider succeeding must not wipe the primary's cooldown.
+      if (activeTier === 0 && !usedFallback) {
         await clearModelFallback(env);
       }
 
@@ -2771,7 +2795,11 @@ export default {
     // every other route; a shared token protects the receiving endpoint.
     if (path === '/feedback' && request.method === 'POST') {
       let body: any = {};
-      try { body = await request.json(); } catch {
+      try {
+        const _cl2 = Number(request.headers.get('content-length') || 0);
+        if (_cl2 > 2_000_000) return json({ error: 'Request body too large (max 2 MB)' }, 413);
+        body = await request.json();
+      } catch {
         return json({ error: 'Invalid request body' }, 400);
       }
       const type = String(body?.type || '').toLowerCase();

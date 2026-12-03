@@ -102,6 +102,49 @@ describe('unverified @ecadrn.org emails are locked out', () => {
   });
 });
 
+describe('vault and savedSearches validators', () => {
+  const vaultDoc = {
+    name: 'IRS determination letter.pdf', type: 'application/pdf',
+    uploadedBy: 'alice@ecadrn.org', uploadedAt: '2026-09-28T00:00:00Z',
+  };
+
+  it('allows a valid vault upload', async () => {
+    await assertSucceeds(setDoc(doc(fsx(ALICE), 'organizations/alice-uid/vault/v1'), vaultDoc));
+  });
+
+  it('rejects a vault update that rewrites uploadedBy or uploadedAt', async () => {
+    await testEnv.withSecurityRulesDisabled(async (c) => {
+      await setDoc(doc(c.firestore(), 'organizations/alice-uid/vault/v2'), vaultDoc);
+    });
+    await assertFails(updateDoc(doc(fsx(ALICE), 'organizations/alice-uid/vault/v2'), {
+      name: 'renamed.pdf', uploadedBy: 'mallory@ecadrn.org', uploadedAt: vaultDoc.uploadedAt,
+    }));
+  });
+
+  it('allows renaming a vault file without touching provenance', async () => {
+    await testEnv.withSecurityRulesDisabled(async (c) => {
+      await setDoc(doc(c.firestore(), 'organizations/alice-uid/vault/v3'), vaultDoc);
+    });
+    await assertSucceeds(updateDoc(doc(fsx(ALICE), 'organizations/alice-uid/vault/v3'), {
+      name: 'renamed-ok.pdf', uploadedBy: vaultDoc.uploadedBy, uploadedAt: vaultDoc.uploadedAt,
+      type: vaultDoc.type,
+    }));
+  });
+
+  it('rejects a saved search without a name', async () => {
+    await assertFails(setDoc(doc(fsx(ALICE), 'organizations/alice-uid/savedSearches/s1'), {
+      createdAt: '2026-09-28T00:00:00Z',
+    }));
+  });
+
+  it('allows a valid saved search', async () => {
+    await assertSucceeds(setDoc(doc(fsx(ALICE), 'organizations/alice-uid/savedSearches/s2'), {
+      name: 'Youth ADR federal', createdAt: '2026-09-28T00:00:00Z',
+      focusAreas: ['ADR'], geographicFocus: 'National',
+    }));
+  });
+});
+
 describe('signed-in non-@ecadrn.org users are locked out', () => {
   it('cannot read the shared org', () =>
     assertFails(getDoc(doc(fsx(EVE), 'organizations/ecadrn-shared'))));
