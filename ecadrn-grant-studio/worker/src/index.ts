@@ -1993,27 +1993,69 @@ interface SourceEvidence {
  * - the live page at the grant's URL (server-side, so the AI judges actual content)
  * - the live Grants.gov record by opportunity number, when one exists
  */
+// ── SSRF guard: only public https pages may be fetched on a caller's behalf ──
+const BLOCKED_HOST_RE = /(^localhost$|\.local$|\.internal$|\.localdomain$|^metadata\.google\.internal$|^0\.0\.0\.0$|^\[?::1\]?$)/i;
+const PRIVATE_IPV4_RE = /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
+
+function assertSafeFetchUrl(raw: string, base?: string): URL {
+  let u: URL;
+  try { u = base ? new URL(raw, base) : new URL(raw); } catch { throw new Error('Invalid URL'); }
+  if (u.protocol !== 'https:') throw new Error('Only https URLs may be fetched');
+  if (u.username || u.password) throw new Error('Credentials in URL not allowed');
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (BLOCKED_HOST_RE.test(host) || PRIVATE_IPV4_RE.test(host)) throw new Error('Blocked host');
+  return u;
+}
+
+/** Fetch a public https URL with redirect re-validation and a streamed byte cap. */
+async function safeFetchText(rawUrl: string, maxBytes = 500_000, timeoutMs = 12_000): Promise<{ status: number; text: string }> {
+  let current = assertSafeFetchUrl(rawUrl);
+  for (let hop = 0; hop < 4; hop++) {
+    const r = await fetch(current.toString(), {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; ECADRNGrantStudio/1.0; +https://ecadrn.org)',
+        'Accept': 'text/html,application/xhtml+xml',
+      },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (r.status >= 300 && r.status < 400) {
+      const loc = r.headers.get('Location');
+      r.body?.cancel().catch(() => {});
+      if (!loc) return { status: r.status, text: '' };
+      current = assertSafeFetchUrl(loc, current.toString()); // re-validate every hop
+      continue;
+    }
+    if (!r.ok || !r.body) return { status: r.status, text: '' };
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    const parts: string[] = [];
+    let total = 0;
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      parts.push(decoder.decode(value, { stream: true }));
+    }
+    await reader.cancel().catch(() => {});
+    return { status: r.status, text: parts.join('').slice(0, maxBytes) };
+  }
+  throw new Error('Too many redirects');
+}
+
 async function fetchSourceEvidence(url: string, oppNumber: string): Promise<SourceEvidence> {
   const evidence: SourceEvidence = {};
 
   if (url && /^https?:\/\//i.test(url)) {
     try {
-      const r = await fetch(url, {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; ECADRNGrantStudio/1.0; +https://ecadrn.org)',
-          'Accept': 'text/html,application/xhtml+xml',
-        },
-        redirect: 'follow',
-        signal: AbortSignal.timeout(12000),
-      });
-      evidence.httpStatus = r.status;
-      if (r.ok) {
-        const html = (await r.text()).slice(0, 400000); // hard cap before parsing
+      const { status, text: html } = await safeFetchText(url);
+      evidence.httpStatus = status;
+      if (status >= 200 && status < 300) {
         const text = htmlToText(html);
         evidence.pageContent = text.slice(0, 9000);
         if (!evidence.pageContent) evidence.fetchError = 'Page fetched but contained no readable text (may be JS-rendered or a PDF).';
       } else {
-        evidence.fetchError = `Source returned HTTP ${r.status}.`;
+        evidence.fetchError = `Source returned HTTP ${status}.`;
       }
     } catch (e: any) {
       evidence.fetchError = 'Source unreachable (blocked, offline, or timed out).';
@@ -2069,6 +2111,15 @@ function normalizeParsed(action: string, parsed: any): any {
 
   if (action === 'analyze-uploaded-grant') alias('title', 'grantTitle');
 
+  if (action === 'analyze-win-loss') {
+    const a = parsed.analysis;
+    if (parsed.keyFactors === undefined && a && Array.isArray(a.keyFactors)) parsed.keyFactors = a.keyFactors;
+    if (parsed.winProbability === undefined && a) {
+      const n = Number(String(a.funderFit || '').replace(/[^0-9.]/g, ''));
+      if (Number.isFinite(n) && n > 0) parsed.winProbability = n <= 1 ? Math.round(n * 100) : Math.round(n);
+    }
+  }
+
   if (action === 'compare-proposals' && parsed.comparison === undefined) {
     parsed.comparison = parsed.mergedRecommendation || parsed.reasoning || '';
   }
@@ -2117,8 +2168,8 @@ function validateResponse(action: string, parsed: any): { valid: boolean; error?
     'analyze-voice': ['toneDescriptors', 'keyPhrases'],
     'rewrite-voice': ['content'],
     'identify-missing': ['missing'],
-    'analyze-win-loss': ['winProbability', 'keyFactors'],
-    'detect-recurring': ['recurringGrants'],
+    'analyze-win-loss': ['analysis'],
+    'detect-recurring': ['isRecurring'],
     'analyze-uploaded-grant': ['grantTitle', 'funderName'],
     'generate-budget': [],
     'generate-timeline': [],
@@ -2197,6 +2248,11 @@ async function verifyFirebaseToken(token: string, projectId: string): Promise<an
     // ECADRN organization lock: email must end with @ecadrn.org
     if (!payload.email || typeof payload.email !== 'string' || !payload.email.endsWith('@ecadrn.org')) {
       console.error('Unauthorized email domain:', payload.email);
+      return null;
+    }
+    // Unverified emails can be minted by other providers — require verification.
+    if (payload.email_verified !== true) {
+      console.error('Unverified email rejected:', payload.email);
       return null;
     }
 

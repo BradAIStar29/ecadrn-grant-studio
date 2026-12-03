@@ -178,8 +178,12 @@ export async function getDriveFileContent(fileId: string): Promise<string> {
     const err = await response.json().catch(() => ({ error: 'File read failed' }));
     throw new Error(err.error || 'File read failed');
   }
-  const data = await response.json();
-  return data.content;
+  // Worker streams raw file bytes (not JSON).
+  const contentType = response.headers.get('Content-Type') || '';
+  if (!/^text\/|json|csv|xml|javascript|markdown/i.test(contentType)) {
+    throw new Error(`Unsupported file type: ${contentType || 'binary'} — only text-based documents can be read.`);
+  }
+  return response.text();
 }
 
 /**

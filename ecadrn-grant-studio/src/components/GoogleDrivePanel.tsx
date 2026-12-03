@@ -180,8 +180,15 @@ export default function GoogleDrivePanel({ isOpen, onClose, mode, proposalToExpo
         const err = await res.json().catch(() => ({ error: 'Read failed' }));
         throw new Error(err.error || 'Failed to read file');
       }
-      const data = await res.json();
-      onImport?.(data.content, file.name);
+      // Worker streams the file bytes directly (not JSON) — read as text.
+      const contentType = res.headers.get('Content-Type') || '';
+      const textLike = /^text\/|json|csv|xml|javascript|markdown/i.test(contentType);
+      if (!textLike) {
+        throw new Error(`"${file.name}" is ${contentType || 'a binary file'} — only text-based documents can be imported.`);
+      }
+      const content = await res.text();
+      if (!content.trim()) throw new Error('The file was empty or unreadable.');
+      onImport?.(content, file.name);
       setSuccess(`"${file.name}" imported successfully!`);
       setTimeout(() => { setSuccess(''); onClose(); }, 2000);
     } catch (e: any) {

@@ -55,7 +55,7 @@ const validFeedback = {
 
 // NOTE: never include `uid` in the claims — firebase v12 mock tokens take uid
 // from the first argument only (a `uid` claim throws).
-const ctx = (user) => (user ? testEnv.authenticatedContext(user.uid, { email: user.email }) : testEnv.unauthenticatedContext());
+const ctx = (user) => (user ? testEnv.authenticatedContext(user.uid, { email: user.email, email_verified: true }) : testEnv.unauthenticatedContext());
 const fsx = (user) => ctx(user).firestore();
 
 before(async () => {
@@ -90,6 +90,17 @@ describe('unauthenticated access is denied everywhere', () => {
 });
 
 // ── 2. @ecadrn.org enforcement ───────────────────────────────────────────────
+
+describe('unverified @ecadrn.org emails are locked out', () => {
+  it('denies an @ecadrn.org token with email_verified false', async () => {
+    const unverified = testEnv.authenticatedContext('unverified-uid', {
+      email: 'unverified@ecadrn.org',
+      email_verified: false,
+    });
+    await assertFails(getDoc(doc(unverified.firestore(), 'organizations/ecadrn-shared')));
+    await assertFails(getDoc(doc(unverified.firestore(), 'organizations/unverified-uid')));
+  });
+});
 
 describe('signed-in non-@ecadrn.org users are locked out', () => {
   it('cannot read the shared org', () =>
