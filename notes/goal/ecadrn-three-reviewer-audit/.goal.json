@@ -50,8 +50,8 @@
       "depends_on": [],
       "conflict_keys": [],
       "claims": [],
-      "status": "in_progress",
-      "result": "",
+      "status": "blocked",
+      "result": "Sub-agent timed out before it finished.\nPartial progress:\nI have enough verified evidence. Writing the review report to the goal's shared workspace.\n\nTools used: bash, web_search",
       "execution_id": "c0813d31-b301-4ab3-9e0c-c8733ab6b44b",
       "claimed_at": "2026-12-03T21:12:16.798797+00:00",
       "owned_workflow_ids": [],
@@ -83,9 +83,9 @@
       "success_when": {}
     }
   ],
-  "status": "active",
-  "state_revision": 5,
+  "status": "blocked",
+  "state_revision": 6,
   "created_at": "2026-12-03T21:12:12.386955+00:00",
-  "updated_at": "2026-12-03T21:21:18.232634+00:00",
+  "updated_at": "2026-12-03T21:21:34.544849+00:00",
   "note_revision": ""
 }

@@ -2692,14 +2692,16 @@ export default {
 
       // Merge AI scores onto the REAL Grants.gov records (facts stay API-sourced)
       if (action === 'search-grants-gov' && Array.isArray(parsed)) {
+        const normKey = (v: any) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
         const byNumber = new Map<string, any>();
         for (const item of parsed) {
-          if (item && typeof item.number === 'string') byNumber.set(item.number, item);
+          const k = normKey(item?.number);
+          if (k) byNumber.set(k, item);
         }
         const merged = grantsGovData
-          .filter(g => byNumber.has(g.number))
-          .map(g => {
-            const ai = byNumber.get(g.number);
+          .map((g, idx) => {
+            // match by normalized number, else by position when the AI returned one item per grant
+            const ai = byNumber.get(normKey(g.number)) || (parsed.length === grantsGovData.length ? parsed[idx] : undefined);
             const score = Number(ai?.alignmentScore);
             return {
               ...g,
@@ -2721,14 +2723,15 @@ export default {
 
       // Merge AI annotations onto the REAL IRS foundation records (by EIN)
       if (action === 'discover-foundations' && Array.isArray(parsed)) {
+        const normEIN = (v: any) => String(v ?? '').replace(/[^0-9]/g, '');
         const byEIN = new Map<string, any>();
         for (const item of parsed) {
-          if (item && typeof item.ein === 'string') byEIN.set(item.ein, item);
+          const k = normEIN(item?.ein);
+          if (k) byEIN.set(k, item);
         }
         const merged = irsFoundations
-          .filter(f => byEIN.has(f.ein))
-          .map(f => {
-            const ai = byEIN.get(f.ein);
+          .map((f, idx) => {
+            const ai = byEIN.get(normEIN(f.ein)) || (parsed.length === irsFoundations.length ? parsed[idx] : undefined);
             const score = Number(ai?.fitScore);
             return {
               ...f,
