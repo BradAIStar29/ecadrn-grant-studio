@@ -472,6 +472,47 @@ const parseTimeSafe = (dateStr: any): number => {
   return isNaN(t) ? 0 : t;
 };
 
+// Human page titles — the nav says "Funder Intelligence", not "funders".
+const PAGE_TITLES: Record<string, string> = {
+  dashboard: 'Dashboard',
+  proposals: 'Proposals',
+  funders: 'Funder Intelligence',
+  grants: 'Grant Matcher',
+  voice: 'Voice Lab',
+  chat: 'AI Advisor',
+  crm: 'Funder CRM',
+  vault: 'Document Vault',
+  calendar: 'Calendar',
+  analytics: 'Analytics',
+  network: 'ADR Network',
+  team: 'Team',
+};
+
+// Grants.gov sends MM/DD/YYYY and a date-only deadline means "closes at the
+// END of that day". Comparing against midnight hid grants on their final day.
+const deadlineEndOfDay = (raw: any): number => {
+  if (!raw) return 0;
+  const s = String(raw).trim();
+  const us = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (us) return new Date(Number(us[3]), Number(us[1]) - 1, Number(us[2]), 23, 59, 59).getTime();
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (iso) return new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]), 23, 59, 59).getTime();
+  const t = new Date(s).getTime();
+  return isNaN(t) ? 0 : t;
+};
+const isDeadlineFuture = (raw: any): boolean => {
+  const t = deadlineEndOfDay(raw);
+  return t > 0 && t > Date.now();
+};
+// Store date-only deadlines as YYYY-MM-DD so sorting and display agree.
+const normalizeDeadline = (raw: any): string => {
+  if (!raw) return '';
+  const s = String(raw).trim();
+  const us = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (us) return `${us[3]}-${String(us[1]).padStart(2, '0')}-${String(us[2]).padStart(2, '0')}`;
+  return s;
+};
+
 export default function App() {
   const [user, setUser] = useState<any>(null);
   const toasts = useToasts();
@@ -532,7 +573,7 @@ export default function App() {
   // Sidebar badge counts
   const urgentDeadlineCount = (grants || []).filter(g => {
     if (!g.deadline) return false;
-    const days = Math.ceil((new Date(g.deadline).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+    const days = Math.ceil((new Date(deadlineEndOfDay(g.deadline)).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
     return days >= 0 && days <= 7;
   }).length;
   const draftProposalCount = (proposals || []).filter(p => p.status === 'draft' || p.status === 'review').length;
@@ -553,7 +594,7 @@ export default function App() {
     const now = Date.now();
     const imminent = grants.filter(g => {
       if (!g.deadline) return false;
-      const hours = (new Date(g.deadline).getTime() - now) / (1000 * 60 * 60);
+      const hours = (new Date(deadlineEndOfDay(g.deadline)).getTime() - now) / (1000 * 60 * 60);
       return hours >= 0 && hours <= 24;
     });
 
@@ -598,7 +639,7 @@ export default function App() {
     const pruned = alreadyNotified.filter(id => {
       const g = grants.find(gr => gr.id === id);
       if (!g || !g.deadline) return false;
-      const days = (new Date(g.deadline).getTime() - now) / (1000 * 60 * 60 * 24);
+      const days = (new Date(deadlineEndOfDay(g.deadline)).getTime() - now) / (1000 * 60 * 60 * 24);
       return days > -7; // keep if deadline was within the last 7 days or still upcoming
     });
     safeLocalStorage.setItem(notifiedKey, JSON.stringify(pruned));
@@ -815,7 +856,7 @@ export default function App() {
       const today = new Date(); today.setHours(0,0,0,0);
       const critical = grants.filter(g => {
         if (!g.deadline) return false;
-        const d = new Date(g.deadline);
+        const d = new Date(deadlineEndOfDay(g.deadline));
         const diff = Math.ceil((d.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
         return diff >= 0 && diff <= 7;
       });
@@ -1916,7 +1957,7 @@ CORE PROGRAMS:
         </div>
       )}
         {/* Firestore Health Warning */}
-        {firestoreHealth === 'error' && (
+        {firestoreHealth === 'error' && import.meta.env.DEV && (
           <div className="fixed top-0 left-0 right-0 z-50 bg-amber-50 dark:bg-slate-800 border-b border-amber-200 px-4 py-3 flex items-center justify-between shadow-sm">
             <div className="flex items-center gap-3">
               <svg className="w-5 h-5 text-amber-600 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -2188,10 +2229,10 @@ CORE PROGRAMS:
       </motion.aside>
 
       {/* Main Content */}
-      <main className={`flex-1 transition-all duration-300 ml-0 ${isSidebarOpen ? 'md:ml-[260px]' : 'md:ml-[80px]'}`}>
-        <header className="h-16 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700 px-8 flex items-center justify-between sticky top-0 z-10 font-sans">
-          <div className="flex items-center gap-3">
-            <h1 className="text-lg font-semibold text-slate-900 capitalize tracking-tight">{activeTab.replace('-', ' ')}</h1>
+      <main className={`flex-1 min-w-0 overflow-x-hidden transition-all duration-300 ml-0 ${isSidebarOpen ? 'md:ml-[260px]' : 'md:ml-[80px]'}`}>
+        <header className="h-16 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700 pl-16 pr-4 md:px-8 flex items-center justify-between gap-2 sticky top-0 z-10 font-sans">
+          <div className="flex items-center gap-3 min-w-0">
+            <h1 className="text-lg font-semibold text-slate-900 tracking-tight truncate">{PAGE_TITLES[activeTab] || activeTab.replace('-', ' ')}</h1>
             <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-widest ${
               activeWorkspace === 'shared'
                 ? 'bg-indigo-100 text-indigo-700'
@@ -2262,9 +2303,17 @@ CORE PROGRAMS:
                  )}
                </AnimatePresence>
             </div>
-            <div className="relative">
-              <input type="text" placeholder="Search..." className="pl-10 pr-4 py-2 bg-slate-100 border-transparent rounded-full text-sm w-64 focus:bg-white dark:focus:bg-slate-800 dark:bg-slate-900 focus:ring-2 focus:ring-indigo-500 transition-all" />
-              <Search className="w-4 h-4 text-slate-400 absolute left-4 top-2.5" />
+            <div className="relative hidden sm:block">
+              <input
+                type="text"
+                readOnly
+                aria-label="Search proposals, grants, funders and voice profiles"
+                onClick={() => setShowGlobalSearch(true)}
+                onFocus={() => setShowGlobalSearch(true)}
+                placeholder="Search..."
+                className="pl-10 pr-4 py-2 bg-slate-100 border-transparent rounded-full text-sm w-32 md:w-64 cursor-pointer focus:bg-white dark:focus:bg-slate-800 dark:bg-slate-900 focus:ring-2 focus:ring-indigo-500 transition-all"
+              />
+              <Search className="w-4 h-4 text-slate-400 absolute left-4 top-2.5 pointer-events-none" />
             </div>
             <button 
               onClick={() => setDrivePanel({ open: true, mode: 'sync' })}
@@ -2620,7 +2669,7 @@ function DashboardView({
   organization: any, proposals: any[], grants: any[], funders?: any[], onStartTour: () => void, onExportMaster: () => void 
 }) {
   const activeProposals = (proposals || []).filter(p => p.status === 'draft' || p.status === 'review').length;
-  const pendingDeadlines = (grants || []).filter(g => g.deadline && new Date(g.deadline) > new Date()).length;
+  const pendingDeadlines = (grants || []).filter(g => g.deadline && new Date(deadlineEndOfDay(g.deadline)) > new Date()).length;
   const grantPipeline = {
     discovered: (grants || []).filter(g => (g.pipelineStage || 'Discovered') === 'Discovered').length,
     researching: (grants || []).filter(g => g.pipelineStage === 'Researching').length,
@@ -2646,12 +2695,12 @@ function DashboardView({
   const now = new Date();
   const urgentDeadlines = (grants || []).filter(g => {
     if (!g.deadline) return false;
-    const days = Math.ceil((new Date(g.deadline).getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+    const days = Math.ceil((new Date(deadlineEndOfDay(g.deadline)).getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
     return days >= 0 && days <= 7;
   }).length;
   const upcomingDeadlines = (grants || []).filter(g => {
     if (!g.deadline) return false;
-    const days = Math.ceil((new Date(g.deadline).getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+    const days = Math.ceil((new Date(deadlineEndOfDay(g.deadline)).getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
     return days >= 0 && days <= 30;
   }).length;
 
@@ -2797,12 +2846,12 @@ function DashboardView({
             <span className="text-xs text-slate-400 font-bold">{pendingDeadlines} pending</span>
           </div>
           <div className="space-y-3 flex-1">
-            {grants && grants.filter(g => g.deadline && new Date(g.deadline) > new Date()).length > 0 ? (
-              grants.filter(g => g.deadline && new Date(g.deadline) > new Date())
+            {grants && grants.filter(g => g.deadline && new Date(deadlineEndOfDay(g.deadline)) > new Date()).length > 0 ? (
+              grants.filter(g => g.deadline && new Date(deadlineEndOfDay(g.deadline)) > new Date())
                 .sort((a: any, b: any) => parseTimeSafe(a.deadline) - parseTimeSafe(b.deadline))
                 .slice(0, 5)
                 .map(g => {
-                  const d = new Date(g.deadline);
+                  const d = new Date(deadlineEndOfDay(g.deadline));
                   const now = new Date();
                   const daysLeft = Math.ceil((d.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
                   return (
@@ -4563,10 +4612,13 @@ The East Coast ADR Network (ECADRN) possesses the necessary logistical, programm
           message: customMsg.trim() || 'User explicitly saved a version.'
         }).catch(err => handleFirestoreError(err, OperationType.WRITE, versionsPath));
       }
-    } catch (e) {
+      if (!auto) showToast('Proposal saved.', 'success');
+    } catch (e: any) {
       console.error(e);
+      if (auto) setAutoSaveStatus('idle');
+      showToast(`Save failed — your changes are NOT stored. ${e?.message || 'Check your connection and try again.'}`, 'error');
     } finally {
-      if (!auto) { setIsSaving(false); showToast('Proposal saved.', 'success'); }
+      if (!auto) setIsSaving(false);
     }
   };
 
@@ -7876,8 +7928,11 @@ function FunderDocuments({ funderId, funderName, orgId }: { funderId: string, fu
                 <span className="text-[10px] font-bold text-slate-600 truncate">{d.name}</span>
               </div>
               <button
-                onClick={() => removeDoc(d.id)}
-                className="text-slate-300 hover:text-rose-500 transition-colors opacity-0 group-hover:opacity-100"
+                onClick={() => {
+                  if (window.confirm(`Delete "${d.name}" from the vault? This cannot be undone.`)) removeDoc(d.id);
+                }}
+                aria-label={`Delete ${d.name} from the vault`}
+                className="text-slate-400 hover:text-rose-500 transition-colors opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1"
               >
                 <Trash2 size={12} />
               </button>
@@ -9610,7 +9665,13 @@ function GrantsView({
   const updateGrantStage = async (grantId: string, stage: string) => {
     const grantsPath = `organizations/${orgId}/grants`;
     const docRef = doc(db, grantsPath, grantId);
-    await setDoc(docRef, { pipelineStage: stage, updatedAt: new Date().toISOString() }, { merge: true })
+    const now = new Date().toISOString();
+    const patch: any = { pipelineStage: stage, updatedAt: now };
+    // Keep the dates that matter after submission — a stage change must not
+    // erase when the grant was actually submitted or awarded.
+    if (stage === 'Submitted') patch.submittedAt = now;
+    if (stage === 'Awarded') patch.awardedAt = now;
+    await setDoc(docRef, patch, { merge: true })
       .catch(e => handleFirestoreError(e, OperationType.WRITE, grantsPath));
   };
 
@@ -9788,17 +9849,19 @@ function GrantsView({
             funderName: String(g.funderName || g.agency || 'Federal Agency'),
             number: String(g.number || ''),
             agency: String(g.agency || ''),
-            deadline: g.deadline || g.closeDate || '',
+            deadline: normalizeDeadline(g.deadline || g.closeDate || ''),
             openDate: g.openDate || '',
             fundingType: g.fundingType || 'Federal',
             url: g.url || '',
-            description: g.rationale || '',
+            description: g.description || g.synopsis || '',
+            matchRationale: g.rationale || '',
             suggestedApproach: g.suggestedApproach || '',
             focusAreas: Array.isArray(g.fitTags) ? g.fitTags : [],
             tags: Array.isArray(g.fitTags) ? g.fitTags : [],
             cfda: g.cfda || '',
             status: 'discovery', pipelineStage: 'Discovered',
             ecadrnAlignmentScore: Number.isFinite(alignment) ? Math.max(0, Math.min(100, Math.round(alignment))) : 50,
+            missionFitScore: Number.isFinite(alignment) ? Math.max(0, Math.min(100, Math.round(alignment))) : 50,
             alignmentRationale: g.rationale || '',
             verified: true,
             verificationNote: g.verificationNote || 'Live from Grants.gov federal database',
@@ -9917,6 +9980,7 @@ function GrantsView({
         await addDoc(grantsRef, {
           ...g,
           tags: autoTags,
+          verified: g.verified === true,
           source: 'voice_suggester',
           status: 'discovery',
           updatedAt: new Date().toISOString()
@@ -10161,6 +10225,7 @@ function GrantsView({
         const autoTags = Array.isArray(g.focusAreas) ? [...g.focusAreas] : [];
         const ref = await addDoc(grantsRef, {
           ...g, orgId, tags: autoTags, source: 'autopilot', status: 'discovery', pipelineStage: 'Discovered',
+          verified: g.verified === true,
           updatedAt: new Date().toISOString()
         });
         savedGrants.push({ id: ref.id, ...g });
@@ -10316,12 +10381,13 @@ function GrantsView({
           funderName: String(g.funderName || g.agency || 'Federal Agency'),
           number: String(g.number || ''),
           agency: String(g.agency || ''),
-          deadline: g.deadline || g.closeDate || '',
+          deadline: normalizeDeadline(g.deadline || g.closeDate || ''),
           openDate: g.openDate || '',
           amount: g.estimatedFunding || null,
           fundingType: g.fundingType || 'Federal',
           url: g.url || '',
-          description: g.rationale || '',
+          description: g.description || g.synopsis || '',
+          matchRationale: g.rationale || '',
           suggestedApproach: g.suggestedApproach || '',
           focusAreas: Array.isArray(g.fitTags) ? g.fitTags : [],
           tags: Array.isArray(g.fitTags) ? g.fitTags : [],
@@ -10329,6 +10395,7 @@ function GrantsView({
           status: 'discovery',
           pipelineStage: 'Discovered',
           ecadrnAlignmentScore,
+          missionFitScore: ecadrnAlignmentScore,
           alignmentRationale: g.rationale || '',
           verified: true,
           verificationNote: g.verificationNote || 'Live from Grants.gov federal database',
@@ -10402,6 +10469,10 @@ function GrantsView({
           status: 'discovery',
           pipelineStage: 'Discovered',
           ecadrnAlignmentScore,
+          missionFitScore: ecadrnAlignmentScore,
+          deadline: normalizeDeadline(g.deadline),
+          matchRationale: g.rationale || '',
+          verified: g.verified === true,
           source: 'discovery',
           updatedAt: new Date().toISOString(),
           discoveredBy: user?.email || auth.currentUser?.email || ''
@@ -10419,6 +10490,9 @@ function GrantsView({
       setIsDiscovering(false);
     }
   };
+
+  const [grantPage, setGrantPage] = useState(0);
+  useEffect(() => { setGrantPage(0); }, [debouncedFilterText, filterGeoFocus, filterGrantTag, sortBy, sortOrder, hideUnverified, pipelineFilter]);
 
   const filteredGrants = grants
     .filter(g => {
@@ -10544,8 +10618,11 @@ function GrantsView({
                           <RefreshCw size={12} />
                         </button>
                         <button
-                          onClick={() => deleteSavedSearch(s.id)}
-                          className="opacity-0 group-hover:opacity-100 text-rose-400 hover:text-rose-600 p-1 transition-opacity"
+                          onClick={() => {
+                            if (window.confirm(`Delete the saved search "${s.name}"? This cannot be undone.`)) deleteSavedSearch(s.id);
+                          }}
+                          aria-label={`Delete saved search ${s.name}`}
+                          className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-rose-400 hover:text-rose-600 p-1 transition-opacity"
                         >
                           <Trash2 size={12} />
                         </button>
@@ -10897,8 +10974,35 @@ function GrantsView({
         <span className="flex items-center gap-1.5"><AlertTriangle size={11} className="text-amber-500" /> ⚠️ Unverified — AI research, engage with care</span>
       </div>
 
+      {filteredGrants.length > 0 && (
+        <div className="flex items-center justify-between mb-3 px-1">
+          <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+            {grantPage * 24 + 1}–{Math.min(filteredGrants.length, grantPage * 24 + 24)} of {filteredGrants.length} matching grant{filteredGrants.length === 1 ? '' : 's'}
+          </p>
+          {filteredGrants.length > 24 && (
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setGrantPage(p => Math.max(0, p - 1))}
+                disabled={grantPage === 0}
+                className="px-3 py-1.5 text-[10px] font-black uppercase tracking-widest rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 disabled:opacity-40 hover:border-slate-300 transition-all"
+              >
+                ← Prev
+              </button>
+              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">Page {grantPage + 1} of {Math.ceil(filteredGrants.length / 24)}</span>
+              <button
+                onClick={() => setGrantPage(p => Math.min(Math.ceil(filteredGrants.length / 24) - 1, p + 1))}
+                disabled={grantPage >= Math.ceil(filteredGrants.length / 24) - 1}
+                className="px-3 py-1.5 text-[10px] font-black uppercase tracking-widest rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 disabled:opacity-40 hover:border-slate-300 transition-all"
+              >
+                Next →
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {filteredGrants.length > 0 ? filteredGrants.map(g => (
+        {filteredGrants.length > 0 ? filteredGrants.slice(grantPage * 24, grantPage * 24 + 24).map(g => (
           <div key={g.id} className="bg-white dark:bg-slate-900 p-6 rounded-xl border border-slate-200 dark:border-slate-700 hover:shadow-xl transition-all group relative overflow-hidden flex flex-col h-full border-t-4 border-t-transparent hover:border-t-indigo-500">
             <div className="absolute top-0 right-0 p-3 flex flex-col items-end gap-1">
               <span className={`text-[10px] font-black uppercase tracking-tighter px-2 py-0.5 rounded ${
@@ -11071,7 +11175,7 @@ function GrantsView({
                   <span>Deadline</span>
                   <span className="flex items-center gap-1.5">
                     {(() => {
-                      const daysLeft = Math.ceil((new Date(g.deadline).getTime() - Date.now()) / 86400000);
+                      const daysLeft = Math.ceil((new Date(deadlineEndOfDay(g.deadline)).getTime() - Date.now()) / 86400000);
                       const badge = daysLeft < 0
                         ? <span className="bg-slate-100 text-slate-400 px-1.5 py-0.5 rounded text-[9px] font-black">CLOSED</span>
                         : daysLeft <= 7
@@ -11081,7 +11185,7 @@ function GrantsView({
                         : <span className="bg-emerald-50 dark:bg-slate-800 text-emerald-600 px-1.5 py-0.5 rounded text-[9px] font-black">🟢 {daysLeft}d left</span>;
                       return badge;
                     })()}
-                    <span className="text-rose-500">{new Date(g.deadline).toLocaleDateString()}</span>
+                    <span className="text-rose-500">{new Date(deadlineEndOfDay(g.deadline)).toLocaleDateString()}</span>
                   </span>
                 </div>
               )}
@@ -12510,7 +12614,7 @@ We bridge the gap between ADR theory and transformative community practice by fo
 async function sendDeadlineAlertEmail(urgent: any[], toEmail: string, userName: string) {
   const now = Date.now();
   const list = urgent.map((g: any, i: number) => {
-    const d = new Date(g.deadline);
+    const d = new Date(deadlineEndOfDay(g.deadline));
     const daysLeft = Math.ceil((d.getTime() - now) / 86400000);
     const url = (typeof g.url === 'string' && g.url.startsWith('http')) ? `\n   ${g.url}` : '';
     return `${i + 1}. ${g.title || 'Untitled grant'} — ${g.funderName || 'Unknown funder'}\n   Due ${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} (${daysLeft} day${daysLeft === 1 ? '' : 's'} left)${url}`;
@@ -13123,7 +13227,7 @@ function CalendarView({ grants, proposals }: { grants: any[], proposals: any[] }
 
   const events = [
     ...(grants || []).filter(g => g.deadline).map(g => {
-      const d = new Date(g.deadline);
+      const d = new Date(deadlineEndOfDay(g.deadline));
       const today = new Date(); today.setHours(0,0,0,0);
       const diffDays = Math.ceil((d.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
       let urgency = 'future';
@@ -14965,9 +15069,9 @@ function FunderCRMView({ funders, proposals, orgId, organization }: { funders: a
   const stages = [
     { key: 'cold', label: 'Cold Lead', color: 'bg-slate-400' },
     { key: 'contacted', label: 'Contacted', color: 'bg-blue-500' },
-    { key: 'loi', label: 'LOI Sent', color: 'bg-amber-50 dark:bg-slate-800' },
+    { key: 'loi', label: 'LOI Sent', color: 'bg-amber-400' },
     { key: 'proposal', label: 'Proposal Submitted', color: 'bg-purple-500' },
-    { key: 'funded', label: 'Funded', color: 'bg-emerald-50 dark:bg-slate-800' },
+    { key: 'funded', label: 'Funded', color: 'bg-emerald-500' },
   ];
 
   const [draggedFunder, setDraggedFunder] = useState<string | null>(null);
@@ -14991,6 +15095,7 @@ function FunderCRMView({ funders, proposals, orgId, organization }: { funders: a
   };
 
   const updateStage = async (funderId: string, newStage: string) => {
+    const stageFunderName = localFunders.find((f: any) => f.id === funderId)?.funderName || 'this funder';
     try {
       const funder = localFunders.find((f: any) => f.id === funderId);
       if (!funder) return;
@@ -15003,6 +15108,7 @@ function FunderCRMView({ funders, proposals, orgId, organization }: { funders: a
       setLocalFunders(prev => prev.map((f: any) => f.id === funderId ? { ...f, relationshipStage: newStage } : f));
     } catch (err: any) {
       console.error('Failed to update funder stage:', err);
+      showToast(`Could not move ${stageFunderName} to ${newStage}. ${err?.message || 'Check your connection and try again.'}`, 'error');
     }
   };
 
@@ -15015,7 +15121,7 @@ function FunderCRMView({ funders, proposals, orgId, organization }: { funders: a
           <KanbanSquare className="text-indigo-600 dark:text-indigo-400" /> Funder Relationship Pipeline
         </h1>
         <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-          Drag funder cards between stages. Stages auto-infer from proposal status but can be manually overridden.
+          Drag funder cards between stages, or use the stage menu on each card (works on phones and keyboards). Stages auto-infer from proposal status but can be manually overridden.
         </p>
       </div>
 
@@ -15068,6 +15174,18 @@ function FunderCRMView({ funders, proposals, orgId, organization }: { funders: a
                         {totalAsk > 0 && <span className="flex items-center gap-1"><TrendingUp size={12} /> ${(totalAsk / 1000).toFixed(0)}K</span>}
                         {funder.contactName && <span className="flex items-center gap-1 truncate"><Users size={12} /> {funder.contactName}</span>}
                       </div>
+                      <label className="sr-only" htmlFor={`stage-${funder.id}`}>Move {funder.funderName || 'funder'} to stage</label>
+                      <select
+                        id={`stage-${funder.id}`}
+                        value={getFunderStage(funder)}
+                        onChange={(e) => updateStage(funder.id, e.target.value)}
+                        onClick={(e) => e.stopPropagation()}
+                        className="mt-2 w-full text-[10px] font-bold uppercase tracking-wide bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded px-1.5 py-1 text-slate-600 dark:text-slate-300 focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                      >
+                        {stages.map((st: any) => (
+                          <option key={st.key} value={st.key}>{st.label}</option>
+                        ))}
+                      </select>
                     </div>
                   );
                 })}

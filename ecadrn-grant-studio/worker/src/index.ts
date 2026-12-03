@@ -393,7 +393,10 @@ async function fetchGrantsGov(keywords: string[], perKeyword = 15): Promise<Gran
       body: JSON.stringify({
         keyword: kw,
         oppStatuses: 'posted',
-        eligibilities: '07', // 501(c)(3) nonprofits only
+        // Grants.gov eligibility codes: 12 = 501(c)(3) nonprofits.
+        // (07, used here previously, is Native American tribal governments —
+        // it scoped discovery to the wrong eligibility class.)
+        eligibilities: '12',
         rows: perKeyword,
         startRecordNum: 0,
       }),
@@ -404,10 +407,12 @@ async function fetchGrantsGov(keywords: string[], perKeyword = 15): Promise<Gran
     const out: GrantsGovOpp[] = [];
     for (const h of (d?.data?.oppHits || [])) {
       if (!h?.number || !h?.title) continue;
-      // Drop expired opportunities (closeDate is MM/DD/YYYY)
+      // Drop expired opportunities. closeDate is MM/DD/YYYY and means the
+      // END of that day, so compare against end-of-day, not midnight —
+      // otherwise a grant closing today is dropped for its whole final day.
       if (h.closeDate) {
         const [mm, dd, yy] = String(h.closeDate).split('/');
-        const close = new Date(Number(yy), Number(mm) - 1, Number(dd));
+        const close = new Date(Number(yy), Number(mm) - 1, Number(dd), 23, 59, 59);
         if (close < today) continue;
       }
       out.push({
