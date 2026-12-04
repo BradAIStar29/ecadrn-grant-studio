@@ -79,6 +79,14 @@ service cloud.firestore {
              data.updatedAt is string;
     }
 
+    function isValidOutreach(data) {
+      return data.keys().hasAll(['funderName', 'body', 'status', 'createdAt']) &&
+             data.funderName is string && data.funderName.size() <= 300 &&
+             data.body is string && data.body.size() <= 60000 &&
+             data.status is string && data.status in ['draft', 'sent'] &&
+             data.createdAt is string;
+    }
+
     function isValidTemplate(data) {
       return data.keys().hasAll(['name', 'sections', 'createdAt']) &&
              data.name is string && data.name.size() <= 200 &&
@@ -199,6 +207,16 @@ service cloud.firestore {
         allow update: if isOrgMember(orgId) && isValidId(templateId) && isValidTemplate(incoming()) &&
                          incoming().createdAt == existing().createdAt;
         allow delete: if isOrgMember(orgId) && isValidId(templateId);
+      }
+
+      // ── Outreach log ─────────────────────────────────────────────────────────
+      match /outreach/{entryId} {
+        allow get:    if isOrgMember(orgId) && isValidId(entryId);
+        allow list:   if isOrgMember(orgId);
+        allow create: if isOrgMember(orgId) && isValidId(entryId) && isValidOutreach(incoming());
+        allow update: if isOrgMember(orgId) && isValidId(entryId) &&
+                         incoming().createdAt == existing().createdAt;
+        allow delete: if isOrgMember(orgId) && isValidId(entryId);
       }
 
       // ── Grants ───────────────────────────────────────────────────────────────

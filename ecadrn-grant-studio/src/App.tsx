@@ -148,7 +148,8 @@ import {
   orderBy,
   limit,
   getDoc,
-  getDocs
+  getDocs,
+  updateDoc
 } from 'firebase/firestore';
 import { callAI, subscribeToAIModelStatus, checkAIHealth, sendGmailMessage, fetchGmailInbox, fetchGmailMessage, sendFeedbackToEllis, type AIModelInfo, AI_MODEL_OPTIONS, getPreferredAIModel, setPreferredAIModel } from './services/api';
 import { connectGoogle, disconnect, isConnected, getConnectedEmail, GOOGLE_SCOPES, isDeadlineAlertsEnabled, setDeadlineAlertsEnabled, getAlertLastSentDate, markAlertSentToday, collectUrgentGrants } from './services/googleAuth';
@@ -367,7 +368,7 @@ function printShortcutsCheatSheet() {
 <body>
   <h1>ECADRN Grant Studio</h1>
   <div class="sub">Keyboard Shortcut Cheat Sheet \u2014 \u2318 = Cmd (Mac) or Ctrl (Windows/Linux)</div>
-  <table>${categoryRows}</table>
+  <table>${categoryRows}</table></div>
   <div class="hint">Press \u2318 / or click the keyboard icon in the app header to reopen the interactive shortcuts panel.</div>
   <script>window.onload = () => { window.print(); };</script>
 </body>
@@ -1987,7 +1988,7 @@ CORE PROGRAMS:
             </button>
           </div>
         )}
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex overflow-x-hidden">
       {/* Sidebar */}
       {/* Mobile sidebar overlay */}
       {isMobileSidebarOpen && (
@@ -2410,7 +2411,7 @@ CORE PROGRAMS:
             {activeTab === 'funders' && <FundersView funders={funders} organization={organization} orgId={orgId} />}
             {activeTab === 'grants' && <GrantsView grants={grants} organization={organization} voiceProfiles={voiceProfiles} selectedVoiceProfileId={selectedVoiceProfileId} orgId={orgId} user={user} funders={funders} onDetectRecurring={detectRecurringGrant} recurringResults={recurringResults} onOpenProposals={() => setActiveTab('proposals')} agentWriteIntent={agentWriteIntent} />}
             {activeTab === 'voice' && <VoiceView organization={organization} profiles={voiceProfiles} selectedProfileId={selectedVoiceProfileId} onSetSelectedProfileId={setSelectedVoiceProfileId} funders={funders} grants={grants} orgId={orgId} />}
-            {activeTab === 'outreach' && <OutreachView organization={organization} funders={funders} proposals={proposals} />}
+            {activeTab === 'outreach' && <OutreachView organization={organization} funders={funders} proposals={proposals} orgId={orgId} />}
             {activeTab === 'chat' && <ChatView organization={organization} proposals={proposals} />}
             {activeTab === 'calendar' && <CalendarView grants={grants} proposals={proposals} />}
             {activeTab === 'network' && <AdrNetworkView organization={organization} orgId={orgId} user={user} />}
@@ -2525,7 +2526,7 @@ CORE PROGRAMS:
       )}
 
       {/* Toast notifications */}
-      <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[200] flex flex-col gap-2 items-center pointer-events-none" role="status" aria-live={toasts.some((t: any) => t.type === 'error') ? 'assertive' : 'polite'} aria-atomic="false">
+      <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[200] flex flex-col gap-2 items-center pointer-events-none w-[calc(100vw-2rem)] max-w-lg" role="status" aria-live={toasts.some((t: any) => t.type === 'error') ? 'assertive' : 'polite'} aria-atomic="false">
         <AnimatePresence>
           {toasts.map(t => (
             <motion.div
@@ -2537,7 +2538,7 @@ CORE PROGRAMS:
               initial={{ opacity: 0, y: 20, scale: 0.9 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 20, scale: 0.9 }}
-              className={`pointer-events-auto px-5 py-3 rounded-xl shadow-lg font-medium text-sm ${t.type === 'error' ? 'bg-red-600 text-white' : t.type === 'info' ? 'bg-indigo-600 text-white' : 'bg-emerald-600 text-white'}`}
+              className={`pointer-events-auto max-w-full px-5 py-3 rounded-xl shadow-lg font-medium text-sm break-words ${t.type === 'error' ? 'bg-red-600 text-white' : t.type === 'info' ? 'bg-indigo-600 text-white' : 'bg-emerald-600 text-white'}`}
             >
               {t.type === 'error' && '⚠️ '}{t.type === 'info' && 'ℹ️ '}{t.msg}
             </motion.div>
@@ -3381,7 +3382,7 @@ function ProposalsView({
       </AnimatePresence>
 
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 overflow-x-auto shadow-sm">
-        <table className="w-full text-left">
+        <div className="overflow-x-auto -mx-1 px-1"><table className="w-full text-left">
           <thead className="bg-slate-50 dark:bg-slate-800 border-b border-slate-100 dark:border-slate-800">
             <tr>
               <th className="px-8 py-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Proposal Name</th>
@@ -3548,7 +3549,7 @@ function ProposalsView({
               </tr>
             )}
           </tbody>
-        </table>
+        </table></div>
       </div>
 
       {compareMode && compareSelected.length === 2 && (
@@ -4638,6 +4639,56 @@ The East Coast ADR Network (ECADRN) possesses the necessary logistical, programm
     setSections(newSections);
   };
 
+  // Proposal stage — writing, applying and tracking share one status.
+  // Changing it here keeps the linked grant's pipeline stage in step.
+  const [proposalStatus, setProposalStatus] = useState<string>(proposal.status || 'draft');
+  const [statusSaving, setStatusSaving] = useState(false);
+
+  const changeProposalStatus = async (next: string) => {
+    const prev = proposalStatus;
+    setProposalStatus(next);
+    setStatusSaving(true);
+    const now = new Date().toISOString();
+    try {
+      const propPath = `organizations/${orgId}/proposals/${proposal.id}`;
+      const stamp: Record<string, string> = {};
+      if (next === 'submitted') stamp.submittedAt = now;
+      if (next === 'awarded') stamp.awardedAt = now;
+      await updateDoc(doc(db, propPath), {
+        status: next,
+        updatedAt: now,
+        lastEditedBy: auth.currentUser?.email || '',
+        ...stamp,
+      });
+
+      // Keep the source grant's pipeline stage in step with the proposal
+      if (proposal.grantId) {
+        // Grant pipeline values are capitalised and live in `pipelineStage`
+        const grantStageMap: Record<string, string> = {
+          draft: 'Researching',
+          review: 'Drafting',
+          submitted: 'Submitted',
+          awarded: 'Awarded',
+          declined: 'Declined',
+        };
+        const stage = grantStageMap[next];
+        if (stage) {
+          const gRef = doc(db, `organizations/${orgId}/grants/${proposal.grantId}`);
+          const gStamp: Record<string, string> = {};
+          if (stage === 'Submitted') gStamp.submittedAt = now;
+          if (stage === 'Awarded') gStamp.awardedAt = now;
+          await updateDoc(gRef, { pipelineStage: stage, updatedAt: now, ...gStamp }).catch(() => {});
+        }
+      }
+      showToast(`Status set to ${next}`, 'success');
+    } catch (err: any) {
+      setProposalStatus(prev);
+      showToast('Could not change status: ' + (err?.message || 'unknown error'), 'error');
+    } finally {
+      setStatusSaving(false);
+    }
+  };
+
   const saveProposal = async (auto = false, customMsg: string = '') => {
     if (!auto) setIsSaving(true);
     if (!auto) setLastSavedAt(new Date());
@@ -4975,6 +5026,27 @@ The East Coast ADR Network (ECADRN) possesses the necessary logistical, programm
                 </button>
               )}
             </div>
+            <label className="flex items-center gap-1.5 whitespace-nowrap" title="Where this proposal stands — the linked grant's stage follows it">
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest hidden sm:inline">Status</span>
+              <select
+                aria-label="Proposal status"
+                value={proposalStatus}
+                disabled={statusSaving}
+                onChange={(e) => changeProposalStatus(e.target.value)}
+                className={`text-[10px] font-black uppercase tracking-widest px-2.5 py-1.5 rounded-lg border cursor-pointer outline-none disabled:opacity-50 ${
+                  proposalStatus === 'awarded' ? 'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 border-emerald-200 dark:border-emerald-900' :
+                  proposalStatus === 'submitted' ? 'bg-indigo-50 dark:bg-indigo-950/30 text-indigo-700 border-indigo-200 dark:border-indigo-900' :
+                  proposalStatus === 'declined' ? 'bg-rose-50 dark:bg-rose-950/30 text-rose-700 border-rose-200 dark:border-rose-900' :
+                  'bg-white dark:bg-slate-900 text-slate-600 border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                <option value="draft">Draft</option>
+                <option value="review">In Review</option>
+                <option value="submitted">Submitted</option>
+                <option value="awarded">Awarded</option>
+                <option value="declined">Declined</option>
+              </select>
+            </label>
             <button 
               onClick={() => setFocusMode(true)}
               className="text-[10px] font-bold text-slate-500 uppercase tracking-widest hover:text-indigo-600 transition-colors flex items-center gap-2 whitespace-nowrap"
@@ -12698,7 +12770,7 @@ We bridge the gap between ADR theory and transformative community practice by fo
                       className="bg-slate-50 dark:bg-slate-800 p-3.5 border border-slate-200 dark:border-slate-700/40 rounded-xl mb-4 text-[11px] leading-relaxed text-slate-600 font-medium space-y-2 overflow-y-auto max-h-48 border-l-2 border-l-indigo-500"
                     >
                       <p className="font-bold uppercase text-[9px] text-indigo-500 tracking-widest border-b border-slate-100 dark:border-slate-800 pb-1 font-mono">Full Resource Guidance Summary</p>
-                      <div className="whitespace-pre-line font-mono">{r.fullText}</div>
+                      <div className="whitespace-pre-line font-mono break-words overflow-x-auto max-w-full">{r.fullText}</div>
                     </motion.div>
                   )}
                 </div>
@@ -12766,7 +12838,7 @@ async function sendDeadlineAlertEmail(urgent: any[], toEmail: string, userName: 
   });
 }
 
-function OutreachView({ organization, funders, proposals }: { organization: any, funders: any[], proposals: any[] }) {
+function OutreachView({ organization, funders, proposals, orgId }: { organization: any, funders: any[], proposals: any[], orgId: string }) {
   const [showGuide, setShowGuide] = useState(false);
 
   const guideSteps = [
@@ -12786,6 +12858,10 @@ function OutreachView({ organization, funders, proposals }: { organization: any,
   const [generatedEmail, setGeneratedEmail] = useState<string>('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [copied, setCopied] = useState(false);
+  // Outreach log — every draft we generate is kept so nothing gets lost
+  const [outreachLog, setOutreachLog] = useState<any[]>([]);
+  const [logLoading, setLogLoading] = useState(true);
+  const [savingLog, setSavingLog] = useState(false);
   const [missingComponents, setMissingComponents] = useState<string[]>([]);
   const [isChecking, setIsChecking] = useState(false);
   // ── Per-user Gmail state ──────────────────────────────────────────────────
@@ -12802,6 +12878,74 @@ function OutreachView({ organization, funders, proposals }: { organization: any,
   const [openMessage, setOpenMessage] = useState<any>(null);
 
   const selectedFunder = funders.find(f => f.id === selectedFunderId);
+
+  const loadOutreachLog = async () => {
+    if (!orgId) { setLogLoading(false); return; }
+    try {
+      const snap = await getDocs(query(
+        collection(db, `organizations/${orgId}/outreach`),
+        orderBy('createdAt', 'desc'),
+        limit(25)
+      ));
+      setOutreachLog(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    } catch (e) {
+      // Index/permission issues shouldn't break the composer
+      console.warn('Outreach log unavailable:', e);
+    } finally {
+      setLogLoading(false);
+    }
+  };
+
+  useEffect(() => { loadOutreachLog(); }, [orgId]);
+
+  const saveOutreachDraft = async (status: 'draft' | 'sent') => {
+    if (!generatedEmail.trim() || !orgId) return;
+    setSavingLog(true);
+    try {
+      const subjMatch = generatedEmail.match(/^Subject:\s*(.+)$/m);
+      await addDoc(collection(db, `organizations/${orgId}/outreach`), {
+        funderId: selectedFunderId || '',
+        funderName: selectedFunder?.funderName || selectedFunder?.name || '(no funder selected)',
+        emailType,
+        subject: subjMatch ? subjMatch[1].trim() : '',
+        body: generatedEmail,
+        status,
+        proposalId: relatedProposalId || '',
+        createdAt: new Date().toISOString(),
+      });
+      showToast(status === 'sent' ? '✓ Logged as sent' : '✓ Draft saved to your outreach log', 'success');
+      loadOutreachLog();
+    } catch (err: any) {
+      showToast('Could not save to the outreach log: ' + (err?.message || 'unknown error'), 'error');
+    } finally {
+      setSavingLog(false);
+    }
+  };
+
+  const markOutreachSent = async (entry: any) => {
+    if (!orgId) return;
+    try {
+      await updateDoc(doc(db, `organizations/${orgId}/outreach`, entry.id), {
+        status: 'sent',
+        sentAt: new Date().toISOString(),
+      });
+      setOutreachLog(prev => prev.map(x => x.id === entry.id ? { ...x, status: 'sent', sentAt: new Date().toISOString() } : x));
+      showToast('✓ Marked as sent', 'success');
+    } catch (err: any) {
+      showToast('Could not update that entry: ' + (err?.message || 'unknown error'), 'error');
+    }
+  };
+
+  const deleteOutreachEntry = async (entry: any) => {
+    if (!orgId) return;
+    try {
+      await deleteDoc(doc(db, `organizations/${orgId}/outreach`, entry.id));
+      setOutreachLog(prev => prev.filter(x => x.id !== entry.id));
+      showToast('Entry removed', 'info');
+    } catch (err: any) {
+      showToast('Could not remove that entry: ' + (err?.message || 'unknown error'), 'error');
+    }
+  };
   const relatedProposal = proposals.find(p => p.id === relatedProposalId);
 
   const checkMissing = async () => {
@@ -12996,15 +13140,25 @@ function OutreachView({ organization, funders, proposals }: { organization: any,
               <CheckCircle size={16} className="text-emerald-600" />
               <span className="text-xs font-black text-emerald-800 uppercase tracking-widest">Draft Ready — {emailTypeLabels[emailType].label}</span>
             </div>
-            <button
-              onClick={copyToClipboard}
-              className={`flex items-center gap-1.5 text-xs font-black uppercase tracking-widest px-3 py-1.5 rounded-lg transition-all ${copied ? 'bg-emerald-600 text-white' : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800'}`}
-            >
-              {copied ? '✓ Copied!' : '📋 Copy'}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => saveOutreachDraft('draft')}
+                disabled={savingLog}
+                className="flex items-center gap-1.5 text-xs font-black uppercase tracking-widest px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all disabled:opacity-50"
+                title="Keep this draft in your outreach log"
+              >
+                {savingLog ? '…' : '💾 Save'}
+              </button>
+              <button
+                onClick={copyToClipboard}
+                className={`flex items-center gap-1.5 text-xs font-black uppercase tracking-widest px-3 py-1.5 rounded-lg transition-all ${copied ? 'bg-emerald-600 text-white' : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800'}`}
+              >
+                {copied ? '✓ Copied!' : '📋 Copy'}
+              </button>
+            </div>
           </div>
           <div className="p-6">
-            <pre className="whitespace-pre-wrap text-sm text-slate-700 font-sans leading-relaxed">{generatedEmail}</pre>
+            <pre className="whitespace-pre-wrap text-sm text-slate-700 dark:text-slate-200 font-sans leading-relaxed break-words max-w-full">{generatedEmail}</pre>
           </div>
           {(() => { setGmailTick; // recompute on tick
             const connected = isConnected();
@@ -13194,7 +13348,7 @@ function OutreachView({ organization, funders, proposals }: { organization: any,
                       </button>
                       {openMessage?.id === m.id && (
                         <div className="border-t border-slate-100 dark:border-slate-800 p-4 bg-slate-50 dark:bg-slate-800/30">
-                          <pre className="whitespace-pre-wrap text-xs text-slate-700 dark:text-slate-300 font-sans leading-relaxed max-h-80 overflow-y-auto">{openMessage.body || '(no text content)'}</pre>
+                          <pre className="whitespace-pre-wrap text-xs text-slate-700 dark:text-slate-300 font-sans leading-relaxed max-h-80 overflow-y-auto break-words max-w-full">{openMessage.body || '(no text content)'}</pre>
                         </div>
                       )}
                     </div>
@@ -13222,6 +13376,80 @@ function OutreachView({ organization, funders, proposals }: { organization: any,
           </div>
         </motion.div>
       )}
+
+      {/* Outreach log — every draft saved here, so follow-ups never slip */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
+        <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-widest">Outreach Log</h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">Every draft you save, with who it went to and whether it was sent.</p>
+          </div>
+          <button
+            onClick={loadOutreachLog}
+            className="shrink-0 p-2 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-slate-800 transition-colors"
+            title="Refresh the log"
+            aria-label="Refresh outreach log"
+          >
+            <RefreshCw size={14} />
+          </button>
+        </div>
+        {logLoading ? (
+          <div className="p-6 text-center text-xs text-slate-400">Loading…</div>
+        ) : outreachLog.length === 0 ? (
+          <div className="p-6 text-center text-xs text-slate-400">
+            Nothing logged yet. Generate an email above, then hit <span className="font-bold">Save</span> to keep it here.
+          </div>
+        ) : (
+          <ul className="divide-y divide-slate-100 dark:divide-slate-800 max-h-96 overflow-y-auto">
+            {outreachLog.map((entry: any) => (
+              <li key={entry.id} className="p-4 flex items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-sm font-bold text-slate-900 dark:text-white truncate max-w-[16rem]">{entry.funderName || '(no funder)'}</span>
+                    <span className={`text-[9px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded-full border ${entry.status === 'sent' ? 'text-emerald-700 border-emerald-200 bg-emerald-50 dark:bg-emerald-950/30 dark:border-emerald-900' : 'text-amber-700 border-amber-200 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-900'}`}>
+                      {entry.status === 'sent' ? 'Sent' : 'Draft'}
+                    </span>
+                    <span className="text-[10px] text-slate-400 uppercase tracking-wider">{entry.emailType || 'email'}</span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2 break-words">{entry.subject || (entry.body || '').slice(0, 140)}</p>
+                  <p className="text-[10px] text-slate-400 mt-1">
+                    {entry.createdAt ? new Date(entry.createdAt).toLocaleDateString() : ''}
+                    {entry.sentAt ? ` · sent ${new Date(entry.sentAt).toLocaleDateString()}` : ''}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    onClick={() => { navigator.clipboard.writeText(entry.body || ''); showToast('Copied', 'success'); }}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-slate-800"
+                    title="Copy this email"
+                    aria-label={`Copy email to ${entry.funderName || 'funder'}`}
+                  >
+                    <Copy size={13} />
+                  </button>
+                  {entry.status !== 'sent' && (
+                    <button
+                      onClick={() => markOutreachSent(entry)}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-slate-800"
+                      title="Mark as sent"
+                      aria-label={`Mark email to ${entry.funderName || 'funder'} as sent`}
+                    >
+                      <CheckCircle size={13} />
+                    </button>
+                  )}
+                  <button
+                    onClick={() => deleteOutreachEntry(entry)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-slate-800"
+                    title="Remove from log"
+                    aria-label={`Remove email to ${entry.funderName || 'funder'} from log`}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
 
       <PageGuide 
         isOpen={showGuide} 
@@ -14186,7 +14414,7 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
   const [searchTerm, setSearchTerm] = useState('');
   const [showGuide, setShowGuide] = useState(false);
   const [savingPartner, setSavingPartner] = useState<string | null>(null);
-  const [searchMode, setSearchMode] = useState<'all' | 'funders' | 'schools' | 'partnerships'>('all');
+  const [searchMode, setSearchMode] = useState<'all' | 'funders' | 'schools' | 'partnerships' | 'peers'>('all');
   const [stateFilter, setStateFilter] = useState('');
   const [sortBy, setSortBy] = useState<'alignment' | 'name' | 'type'>('alignment');
 
@@ -14203,6 +14431,41 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
   const searchPartners = async () => {
     setSearching(true);
     setHasSearched(true);
+
+    // Peer nonprofits: real 501(c)(3)s pulled straight from IRS 990 data.
+    // Nothing here is generated, so every row is safe to cite or contact.
+    if (searchMode === 'peers') {
+      try {
+        const res: any = await callAI('find-peer-nonprofits', {
+          keywords: searchTerm
+            ? searchTerm.split(',').map((t: string) => t.trim()).filter(Boolean)
+            : ['mediation', 'arbitration', 'dispute resolution', 'conflict resolution', 'restorative justice', 'access to justice'],
+          state: stateFilter.trim(),
+        });
+        const peers: any[] = Array.isArray(res?.peers) ? res.peers : [];
+        const money = (n: number) => n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `$${Math.round(n / 1000)}k` : `$${n}`;
+        setPartners(peers.map((pr: any) => ({
+          name: pr.name,
+          type: 'Peer Nonprofit',
+          location: [pr.city, pr.state].filter(Boolean).join(', '),
+          website: pr.propublicaUrl,
+          ein: pr.ein,
+          verified: true,
+          source: 'irs-peers',
+          adrFocus: [pr.nteeCode ? `NTEE ${pr.nteeCode}` : 'IRS 990 filed', pr.rulingYear ? `501(c)(3) since ${pr.rulingYear}` : ''].filter(Boolean),
+          partnershipPotential: `Real 501(c)(3) in the ADR space. Latest reported revenue ${money(pr.latestRevenue)}${pr.latestAssets ? `, assets ${money(pr.latestAssets)}` : ''} (IRS 990 via ProPublica). Use them to benchmark scale, co-apply on collaborations, or ask who funds their work.`,
+          fundingHistory: '',
+        })));
+        if (peers.length === 0) showToast('No peer nonprofits matched. Try broader keywords or clear the state filter.', 'info');
+      } catch (err: any) {
+        showToast('Peer search failed: ' + (err?.message || 'unknown error'), 'error');
+        setPartners([]);
+      } finally {
+        setSearching(false);
+      }
+      return;
+    }
+
     try {
       const modeLabels: Record<string, string> = {
         all: 'all types',
@@ -14244,7 +14507,7 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
         website: partner.website || '',
         contactName: '',
         relationshipStage: 'Prospect',
-        tags: ['ADR Network', partner.type, ...(partner.adrFocus || [])].filter(Boolean),
+        tags: [partner.source === 'irs-peers' ? 'Peer Nonprofit (IRS)' : 'ADR Network', partner.type, ...(partner.adrFocus || [])].filter(Boolean),
         notes: partner.partnershipPotential || '',
         intelligence: {
           funderOverview: partner.fundingHistory || 'ADR network partner — see partnership potential.',
@@ -14356,6 +14619,7 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
             { id: 'funders', label: '💰 Funders & Donors' },
             { id: 'schools', label: '🎓 Schools & Universities' },
             { id: 'partnerships', label: '🤝 Partnership Ops' },
+            { id: 'peers', label: '🏛️ Peer Nonprofits (IRS)' },
           ].map(mode => (
             <button
               key={mode.id}
@@ -14424,7 +14688,8 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
         </div>
         {!hasSearched && (
           <p className="text-sm text-slate-500 text-center py-4">
-            {searchMode === 'funders' ? 'Search for foundations and organizations that have donated to ADR nonprofits.' :
+            {searchMode === 'peers' ? 'Real 501(c)(3)s working in ADR, mediation and access to justice — pulled live from IRS 990 filings (no AI, no guessing).' :
+             searchMode === 'funders' ? 'Search for foundations and organizations that have donated to ADR nonprofits.' :
              searchMode === 'schools' ? 'Search for universities, law schools, and educational programs that fund or sponsor ADR work.' :
              searchMode === 'partnerships' ? 'Search for organizations open to partnerships, in-kind support, and program collaboration.' :
              'Click "Find Partners" to search the web for ADR organizations, school programs, and foundations across the US that support nonprofits like ECADRN.'}
@@ -14529,7 +14794,7 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
                     <div className="flex items-center gap-3">
                       {partner.website && (
                         <a href={partner.website} target="_blank" rel="noopener noreferrer" className="text-xs text-indigo-600 hover:underline flex items-center gap-1">
-                          <Globe size={12} /> Website
+                          <Globe size={12} /> {partner.source === 'irs-peers' ? '990 on ProPublica' : 'Website'}
                         </a>
                       )}
                       {partner.contactInfo && (
@@ -14546,7 +14811,7 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
                       className="bg-slate-100 hover:bg-indigo-50 dark:bg-slate-800 text-slate-600 hover:text-indigo-600 px-3 py-2 rounded-lg text-xs font-bold transition-colors disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
                     >
                       {savingPartner === partner.name ? <Loader2 size={12} className="animate-spin" /> : <Plus size={12} />}
-                      Save as Funder
+                      {partner.source === 'irs-peers' ? 'Track as Prospect' : 'Save as Funder'}
                     </button>
                     <button
                       onClick={() => sendToAutopilot(partner)}
@@ -14740,7 +15005,7 @@ function BudgetBuilder({ budget, onUpdate, proposalDescription }: { budget: any[
       </div>
 
       <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700 overflow-x-auto shadow-xl shadow-slate-100/50">
-        <table className="w-full text-left border-collapse">
+        <div className="overflow-x-auto -mx-1 px-1"><table className="w-full text-left border-collapse">
           <thead>
             <tr className="bg-slate-50 dark:bg-slate-800 border-b border-slate-100 dark:border-slate-800">
               <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Description</th>
@@ -14797,7 +15062,7 @@ function BudgetBuilder({ budget, onUpdate, proposalDescription }: { budget: any[
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
         <button 
           onClick={addLineItem}
           className="w-full py-6 flex items-center justify-center gap-2 text-[10px] font-black text-indigo-600 uppercase tracking-widest hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700/50 transition-all border-t border-slate-100 dark:border-slate-800"

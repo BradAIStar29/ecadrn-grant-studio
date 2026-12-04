@@ -506,6 +506,96 @@ async function fetchProPublica(funderName: string): Promise<any | null> {
   }
 }
 
+// ── Peer nonprofit discovery (ProPublica search, free, no key) ───────────────
+// Finds REAL 501(c)(3)s working in the same field (ADR / mediation / access to
+// justice) so ECADRN can benchmark against them, approach them as partners, and
+// use them as a map of who is already funded in this space. No AI, no invention.
+
+interface PeerNonprofit {
+  ein: string; name: string; city: string; state: string;
+  nteeCode: string; rulingYear: string; latestRevenue: number; latestAssets: number;
+  propublicaUrl: string;
+}
+
+const ADR_NTEE_PREFIXES = ['I', 'O', 'W', 'B']; // legal/crime, youth, public/social benefit, education
+
+async function fetchPeerNonprofits(
+  keywords: string[],
+  state: string,
+  limit = 30
+): Promise<PeerNonprofit[]> {
+  const STOP = new Set(['and', 'of', 'the', 'for', 'in', 'a', 'an', 'to', 'or', 'nonprofit', 'inc']);
+  const kws = (keywords.length ? keywords : [
+    'mediation', 'arbitration', 'dispute resolution', 'conflict resolution',
+    'restorative justice', 'access to justice',
+  ]).map(k => k.trim()).filter(Boolean).slice(0, 8);
+
+  const stateWanted = state.trim().toUpperCase();
+  const seen = new Map<string, any>();
+
+  const settled = await Promise.allSettled(kws.map(async (kw) => {
+    const res = await fetch(
+      `https://projects.propublica.org/nonprofits/api/v2/search.json?q=${encodeURIComponent(kw)}`,
+      { signal: AbortSignal.timeout(12000) }
+    );
+    if (!res.ok) return [] as any[];
+    const d: any = await res.json();
+    return (d?.organizations || []) as any[];
+  }));
+
+  const words = kws.map(k => k.toLowerCase().split(/\s+/).filter(w => w && !STOP.has(w)));
+
+  for (const r of settled) {
+    if (r.status !== 'fulfilled') continue;
+    for (const o of r.value) {
+      const name = String(o?.name || '').trim();
+      const ein = String(o?.ein || '');
+      if (!ein || !name) continue;
+      if (String(o.subseccd || '') !== '3') continue;          // 501(c)(3) only
+      if (/early career adr network/i.test(name)) continue;     // not us
+      if (stateWanted && String(o.state || '').toUpperCase() !== stateWanted) continue;
+      // Keep orgs whose name actually reflects the field, or whose NTEE is in
+      // the legal / justice / youth / education families.
+      const lname = name.toLowerCase();
+      const nameHit = words.some(group => group.length > 0 && group.every(w => lname.includes(w)));
+      const ntee = String(o.ntee_code || '').toUpperCase();
+      const nteeHit = ADR_NTEE_PREFIXES.some(p => ntee.startsWith(p));
+      if (!nameHit && !nteeHit) continue;
+      seen.set(ein, o);
+    }
+  }
+
+  // Search rows omit financials — pull the detail record for the top candidates
+  // in parallel so revenue/asset figures are real, not zeros.
+  const cands = [...seen.values()].slice(0, Math.min(limit, 20));
+  const detailed = await Promise.allSettled(cands.map(async (c: any) => {
+    const r = await fetch(
+      `https://projects.propublica.org/nonprofits/api/v2/organizations/${c.ein}.json`,
+      { signal: AbortSignal.timeout(12000) }
+    );
+    if (!r.ok) throw new Error(`detail ${r.status}`);
+    const d: any = await r.json();
+    const org = d?.organization || {};
+    return {
+      ein: String(org.ein || c.ein || ''),
+      name: String(org.name || c.name || ''),
+      city: String(org.city || c.city || ''),
+      state: String(org.state || c.state || ''),
+      nteeCode: String(org.ntee_code || c.ntee_code || ''),
+      rulingYear: String(org.ruling_date || '').slice(0, 4),
+      latestRevenue: Number(org.revenue_amount || 0),
+      latestAssets: Number(org.asset_amount || 0),
+      propublicaUrl: `https://projects.propublica.org/nonprofits/organizations/${org.ein || c.ein}`,
+    } as PeerNonprofit;
+  }));
+
+  return detailed
+    .filter((d): d is PromiseFulfilledResult<PeerNonprofit> => d.status === 'fulfilled')
+    .map(d => d.value)
+    .sort((a, b) => b.latestRevenue - a.latestRevenue)
+    .slice(0, limit);
+}
+
 // ── IRS foundation discovery (ProPublica search, free, no key) ───────────────
 
 interface IRSFoundation {
@@ -2529,6 +2619,16 @@ export default {
           return json({ grants: [], message: 'No currently-open federal grants matched those keywords. Try broader terms.' }, 200);
         }
         body.realGrants = grantsGovData;
+      }
+
+      // Peer nonprofits: pure IRS data, returned directly — no model, no invention.
+      if (action === 'find-peer-nonprofits') {
+        const kws: string[] = Array.isArray(body.keywords)
+          ? body.keywords.map((k: any) => String(k || '').trim()).filter(Boolean)
+          : [];
+        const st = typeof body.state === 'string' ? body.state : '';
+        const peers = await fetchPeerNonprofits(kws, st);
+        return json({ peers, count: peers.length }, 200);
       }
 
       // Source verification: fetch REAL evidence first — the AI only judges
