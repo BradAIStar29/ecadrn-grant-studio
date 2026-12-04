@@ -9,6 +9,8 @@ export function useFocusTrap(
     if (!active || !ref.current) return;
 
     const container = ref.current;
+    // Mark so the global dialog manager (useDialogA11y) leaves this dialog alone.
+    container.dataset.focusTrap = 'active';
 
     const FOCUSABLE = [
       'a[href]',
@@ -75,6 +77,7 @@ export function useFocusTrap(
     container.addEventListener('keydown', handleKeyDown);
     return () => {
       container.removeEventListener('keydown', handleKeyDown);
+      delete container.dataset.focusTrap;
       if (container.getAttribute('tabindex') === '-1') {
         container.removeAttribute('tabindex');
       }

@@ -113,10 +113,10 @@ function EmptyState({ icon: Icon, title, description, actionLabel, onAction }: {
   return (
     <div className="flex flex-col items-center justify-center py-16 px-4 text-center">
       <div className="w-16 h-16 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center mb-4">
-        <Icon size={28} className="text-slate-400 dark:text-slate-500" />
+        <Icon size={28} className="text-slate-400 dark:text-slate-400" />
       </div>
       <h3 className="text-base font-semibold text-slate-700 dark:text-slate-300 mb-1">{title}</h3>
-      <p className="text-sm text-slate-400 dark:text-slate-500 max-w-sm mb-4">{description}</p>
+      <p className="text-sm text-slate-400 dark:text-slate-400 max-w-sm mb-4">{description}</p>
       {actionLabel && onAction && (
         <button
           onClick={onAction}
@@ -155,6 +155,7 @@ import { connectGoogle, disconnect, isConnected, getConnectedEmail, GOOGLE_SCOPE
 import ReactQuill from 'react-quill';
 import GoogleDrivePanel from './components/GoogleDrivePanel';
 import { useFocusTrap } from './hooks/useFocusTrap';
+import { useDialogA11y } from './hooks/useDialogA11y';
 import 'react-quill/dist/quill.snow.css';
 
 type Tab = 'dashboard' | 'proposals' | 'funders' | 'grants' | 'voice' | 'outreach' | 'chat' | 'calendar' | 'network' | 'analytics' | 'crm' | 'vault';
@@ -391,9 +392,11 @@ export function showToast(msg: string, type: 'error' | 'success' | 'info' = 'err
   const id = ++_toastId;
   if (_toastSetter) {
     _toastSetter((prev: any[]) => [...prev, { id, msg, type }]);
+    // Errors need time to read (they carry the fix); confirmations can go quickly.
+    const ttl = type === 'error' ? 9000 : type === 'info' ? 5500 : 3500;
     setTimeout(() => {
       if (_toastSetter) _toastSetter((prev: any[]) => prev.filter((x: any) => x.id !== id));
-    }, 4000);
+    }, ttl);
   }
 }
 function useToasts() {
@@ -647,6 +650,10 @@ export default function App() {
 
   // Global search (Cmd+K)
   const [showGlobalSearch, setShowGlobalSearch] = useState(false);
+  const [searchActiveIndex, setSearchActiveIndex] = useState(0);
+
+  // App-wide keyboard support for every dialog (Escape closes, Tab stays inside)
+  useDialogA11y();
 
   // Focus trapping for App-scoped modals
   useFocusTrap(settingsModalRef, showSettings, () => setShowSettings(false));
@@ -1498,7 +1505,7 @@ CORE PROGRAMS:
               </h2>
               <button
                 onClick={() => setShowFeedback(false)}
-                className="p-1 text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300 transition-colors"
+                className="p-1 text-slate-400 hover:text-slate-600 dark:text-slate-400 dark:hover:text-slate-300 transition-colors"
                 aria-label="Close feedback dialog"
               >
                 <X size={20} />
@@ -1609,7 +1616,7 @@ CORE PROGRAMS:
           >
             <div className="flex items-center justify-between mb-6 p-6 pb-4 border-b border-slate-200 dark:border-slate-700">
               <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                <Settings size={20} className="text-slate-600 dark:text-slate-400 dark:text-slate-500" />
+                <Settings size={20} className="text-slate-600 dark:text-slate-400" />
                 Settings
               </h2>
               <button
@@ -1855,12 +1862,12 @@ CORE PROGRAMS:
                         <option key={o.id} value={o.id}>{o.label}</option>
                       ))}
                     </select>
-                    <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1.5 leading-relaxed">
+                    <p className="text-[10px] text-slate-400 dark:text-slate-400 mt-1.5 leading-relaxed">
                       Smart mode picks the best available model and auto-falls-back through a 7-model free chain (3.8 → 3.6 → 3.5-Lite → 3.1-Lite → 3 Flash → 2.5 → 2.5-Lite) on rate limits or high demand. Pick a specific model to start there — capacity fallback still protects you. All free tier.
                     </p>
                   </div>
                   {aiModelStatus && (
-                    <div className="flex items-center gap-2 text-[10px] text-slate-400 dark:text-slate-500">
+                    <div className="flex items-center gap-2 text-[10px] text-slate-400 dark:text-slate-400">
                       <span className={`w-1.5 h-1.5 rounded-full ${aiModelStatus.isFallback ? 'bg-amber-500' : 'bg-emerald-500'}`}></span>
                       <span>
                         Serving: <span className="font-medium text-slate-500 dark:text-slate-400">{aiModelStatus.model}</span>
@@ -1912,15 +1919,15 @@ CORE PROGRAMS:
                 </h3>
                 <div className="bg-slate-50 dark:bg-slate-800 rounded-lg p-3 space-y-2 text-sm">
                   <div className="flex justify-between">
-                    <span className="text-slate-500 dark:text-slate-400 dark:text-slate-500">Email</span>
+                    <span className="text-slate-500 dark:text-slate-400">Email</span>
                     <span className="text-slate-700 font-medium">{user?.email || '—'}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-500 dark:text-slate-400 dark:text-slate-500">Workspace</span>
+                    <span className="text-slate-500 dark:text-slate-400">Workspace</span>
                     <span className="text-slate-700 font-medium capitalize">{activeWorkspace}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-500 dark:text-slate-400 dark:text-slate-500">Project</span>
+                    <span className="text-slate-500 dark:text-slate-400">Project</span>
                     <span className="text-slate-700 font-medium text-xs">gen-lang-client-0456143672</span>
                   </div>
                 </div>
@@ -1980,7 +1987,7 @@ CORE PROGRAMS:
             </button>
           </div>
         )}
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-800 flex">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex">
       {/* Sidebar */}
       {/* Mobile sidebar overlay */}
       {isMobileSidebarOpen && (
@@ -2293,7 +2300,7 @@ CORE PROGRAMS:
                        {notifications.length > 0 ? notifications.map(n => (
                          <div key={n.id} className="p-4 border-b border-slate-50 last:border-0 hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700/50 transition-colors cursor-pointer">
                            <p className="text-xs text-slate-900 font-medium mb-1">{n.message}</p>
-                           <span className="text-[9px] text-slate-400 dark:text-slate-500">{new Date(n.timestamp).toLocaleString()}</span>
+                           <span className="text-[9px] text-slate-400 dark:text-slate-400">{new Date(n.timestamp).toLocaleString()}</span>
                          </div>
                        )) : (
                          <div className="p-8 text-center text-slate-400 text-xs italic">No new notifications</div>
@@ -2374,7 +2381,7 @@ CORE PROGRAMS:
             <button
               onClick={() => setDarkMode(!darkMode)}
               title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-              className="p-2 text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300 transition-colors"
+              className="p-2 text-slate-400 hover:text-slate-600 dark:text-slate-400 dark:hover:text-slate-300 transition-colors"
             >
               {darkMode ? <Sun size={20} /> : <Moon size={20} />}
             </button>
@@ -2518,11 +2525,15 @@ CORE PROGRAMS:
       )}
 
       {/* Toast notifications */}
-      <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[200] flex flex-col gap-2 items-center pointer-events-none" role="status" aria-live="polite" aria-atomic="false">
+      <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[200] flex flex-col gap-2 items-center pointer-events-none" role="status" aria-live={toasts.some((t: any) => t.type === 'error') ? 'assertive' : 'polite'} aria-atomic="false">
         <AnimatePresence>
           {toasts.map(t => (
             <motion.div
               key={t.id}
+              onClick={() => _toastSetter && _toastSetter((prev: any[]) => prev.filter((x: any) => x.id !== t.id))}
+              role="status"
+              title="Dismiss"
+              style={{ cursor: 'pointer' }}
               initial={{ opacity: 0, y: 20, scale: 0.9 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 20, scale: 0.9 }}
@@ -2544,6 +2555,7 @@ CORE PROGRAMS:
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-[150] flex items-start justify-center pt-24 bg-black/40 backdrop-blur-sm"
             onClick={() => { setShowGlobalSearch(false); setSearchQuery(''); }}
+            role="dialog" aria-modal="true" aria-label="Search proposals, grants, funders"
           >
             <motion.div
               initial={{ opacity: 0, y: -20, scale: 0.95 }}
@@ -2553,30 +2565,58 @@ CORE PROGRAMS:
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center gap-3 px-5 py-4 border-b border-slate-200 dark:border-slate-700">
-                <Search size={20} className="text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500" />
+                <Search size={20} className="text-slate-400 dark:text-slate-400" />
                 <input
                   autoFocus
                   type="text"
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => { setSearchQuery(e.target.value); setSearchActiveIndex(0); }}
+                  onKeyDown={(e) => {
+                    const results = getGlobalSearchResults();
+                    if (!results.length) return;
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setSearchActiveIndex(i => (i + 1) % results.length);
+                    } else if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setSearchActiveIndex(i => (i - 1 + results.length) % results.length);
+                    } else if (e.key === 'Enter') {
+                      e.preventDefault();
+                      const r = results[Math.min(searchActiveIndex, results.length - 1)];
+                      if (r) {
+                        setActiveTab(r.tab);
+                        setShowGlobalSearch(false);
+                        setSearchQuery('');
+                      }
+                    }
+                  }}
                   placeholder="Search proposals, grants, funders, voice profiles..."
-                  className="flex-1 bg-transparent outline-none text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 dark:placeholder-slate-500"
+                  aria-label="Search proposals, grants, funders, voice profiles"
+                  role="combobox"
+                  aria-expanded="true"
+                  aria-controls="global-search-results"
+                  aria-activedescendant={getGlobalSearchResults()[searchActiveIndex] ? `search-result-${getGlobalSearchResults()[searchActiveIndex].id}` : undefined}
+                  className="flex-1 bg-transparent outline-none text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500"
                 />
-                <kbd className="px-2 py-1 bg-slate-100 dark:bg-slate-700 rounded text-xs font-mono text-slate-500 dark:text-slate-400 dark:text-slate-500">ESC</kbd>
+                <kbd className="px-2 py-1 bg-slate-100 dark:bg-slate-700 rounded text-xs font-mono text-slate-500 dark:text-slate-400">ESC</kbd>
               </div>
-              <div className="max-h-80 overflow-y-auto">
+              <div className="max-h-80 overflow-y-auto" id="global-search-results" role="listbox" aria-label="Search results">
                 {debouncedSearchQuery.trim() && getGlobalSearchResults().length === 0 && (
-                  <div className="px-5 py-8 text-center text-slate-400 dark:text-slate-500 text-sm">No results found for "{debouncedSearchQuery}"</div>
+                  <div className="px-5 py-8 text-center text-slate-400 dark:text-slate-400 text-sm">No results found for "{debouncedSearchQuery}"</div>
                 )}
-                {getGlobalSearchResults().map((result) => (
+                {getGlobalSearchResults().map((result, idx) => (
                   <button
                     key={result.id}
+                    id={`search-result-${result.id}`}
+                    role="option"
+                    aria-selected={idx === searchActiveIndex}
+                    onMouseEnter={() => setSearchActiveIndex(idx)}
                     onClick={() => {
                       setActiveTab(result.tab);
                       setShowGlobalSearch(false);
                       setSearchQuery('');
                     }}
-                    className="w-full flex items-start gap-3 px-5 py-3 hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700/50 transition-colors text-left border-b border-slate-100 dark:border-slate-700/50 last:border-0"
+                    className={`w-full flex items-start gap-3 px-5 py-3 transition-colors text-left border-b border-slate-100 dark:border-slate-700/50 last:border-0 ${idx === searchActiveIndex ? 'bg-indigo-50 dark:bg-slate-700/60' : 'hover:bg-slate-50 dark:hover:bg-slate-700/50'}`}
                   >
                     <span className="text-xs font-bold uppercase tracking-wide text-indigo-600 dark:text-indigo-400 mt-0.5 w-20 flex-shrink-0">{result.type}</span>
                     <div className="flex-1 min-w-0">
@@ -2766,7 +2806,7 @@ function DashboardView({
 
       {/* Real-data sources strip — live counts from the app's grounded integrations */}
       <div className="bg-gradient-to-r from-emerald-50/70 to-indigo-50/50 dark:from-slate-800/60 dark:to-slate-800/30 border border-emerald-100 dark:border-slate-700 rounded-xl px-5 py-3.5 mb-6 flex flex-wrap items-center gap-x-6 gap-y-2">
-        <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500">Grounded in real data:</span>
+        <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-400">Grounded in real data:</span>
         <span className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300" title="Grant opportunities pulled live from the federal Grants.gov database">
           <Landmark size={13} className="text-emerald-600" />
           {(grants || []).filter((g: any) => g.source === 'grants.gov').length} live federal grants (Grants.gov)
@@ -2779,7 +2819,7 @@ function DashboardView({
           <BarChart3 size={13} className="text-emerald-600" />
           {(funders || []).filter((f: any) => f.intelligence?.nonprofitData?.ein).length} funder reports with IRS 990 financials
         </span>
-        <span className="flex items-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-500 ml-auto" title="Anything unverified is flagged with a warning badge — the AI never invents grant facts">
+        <span className="flex items-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-400 ml-auto" title="Anything unverified is flagged with a warning badge — the AI never invents grant facts">
           <AlertTriangle size={12} className="text-amber-500" /> AI-researched items are always flagged
         </span>
       </div>
@@ -2789,7 +2829,7 @@ function DashboardView({
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 p-6 shadow-sm">
           <div className="flex items-center justify-between mb-3">
             <h3 className="font-bold text-slate-900 text-sm">Grant Pipeline Flow</h3>
-            <span className="text-xs text-slate-400 dark:text-slate-500">{totalPipeline} grants tracked</span>
+            <span className="text-xs text-slate-400 dark:text-slate-400">{totalPipeline} grants tracked</span>
           </div>
           <div className="flex h-3 rounded-full overflow-hidden bg-slate-100">
             {pipelineStages.filter(s => s.count > 0).map(stage => (
@@ -2805,8 +2845,8 @@ function DashboardView({
             {pipelineStages.filter(s => s.count > 0).map(stage => (
               <div key={stage.label} className="flex items-center gap-1.5">
                 <span className={`w-2.5 h-2.5 rounded-full ${stage.color}`} />
-                <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 dark:text-slate-500">{stage.label}</span>
-                <span className="text-[10px] text-slate-400 dark:text-slate-500">{stage.count}</span>
+                <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400">{stage.label}</span>
+                <span className="text-[10px] text-slate-400 dark:text-slate-400">{stage.count}</span>
               </div>
             ))}
           </div>
@@ -2884,15 +2924,15 @@ function DashboardView({
             {(funders || []).length > 0 ? (
               <>
                 <div className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-100 dark:border-slate-800">
-                  <span className="text-sm font-medium text-slate-600 dark:text-slate-400 dark:text-slate-500">Prospects</span>
+                  <span className="text-sm font-medium text-slate-600 dark:text-slate-400">Prospects</span>
                   <span className="text-lg font-bold text-indigo-600">{funderStages.prospect}</span>
                 </div>
                 <div className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-100 dark:border-slate-800">
-                  <span className="text-sm font-medium text-slate-600 dark:text-slate-400 dark:text-slate-500">Contacted / LOI</span>
+                  <span className="text-sm font-medium text-slate-600 dark:text-slate-400">Contacted / LOI</span>
                   <span className="text-lg font-bold text-amber-600">{funderStages.contacted}</span>
                 </div>
                 <div className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-100 dark:border-slate-800">
-                  <span className="text-sm font-medium text-slate-600 dark:text-slate-400 dark:text-slate-500">Active</span>
+                  <span className="text-sm font-medium text-slate-600 dark:text-slate-400">Active</span>
                   <span className="text-lg font-bold text-emerald-600">{funderStages.active}</span>
                 </div>
               </>
@@ -3198,7 +3238,7 @@ function ProposalsView({
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-4 min-w-0">
           <div className="relative flex-1 min-w-[160px] sm:flex-none sm:w-56">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-400" />
             <input 
               type="text" 
               placeholder="Search proposals..." 
@@ -3577,11 +3617,11 @@ function ProposalsView({
                     <div key={i} className={`p-4 rounded-xl border ${i === 0 ? 'border-indigo-200 dark:border-indigo-800/50 bg-indigo-50 dark:bg-slate-800/50 dark:bg-slate-800/50' : 'border-violet-200 dark:border-violet-800/50 bg-violet-50/50 dark:bg-slate-800/50'}`}>
                       <h3 className="font-bold text-slate-900 mb-3">{p.title}</h3>
                       <div className="space-y-1.5 text-sm">
-                        <div className="flex justify-between"><span className="text-slate-500 dark:text-slate-400 dark:text-slate-500">Funder</span><span className="font-medium">{p.funder || '—'}</span></div>
-                        <div className="flex justify-between"><span className="text-slate-500 dark:text-slate-400 dark:text-slate-500">Status</span><span className="font-medium capitalize">{p.status || 'draft'}</span></div>
-                        <div className="flex justify-between"><span className="text-slate-500 dark:text-slate-400 dark:text-slate-500">Total Words</span><span className="font-medium">{(i === 0 ? wc1 : wc2).toLocaleString()}</span></div>
-                        <div className="flex justify-between"><span className="text-slate-500 dark:text-slate-400 dark:text-slate-500">Created by</span><span className="font-medium text-xs">{p.createdBy?.split('@')[0] || '—'}</span></div>
-                        <div className="flex justify-between"><span className="text-slate-500 dark:text-slate-400 dark:text-slate-500">Last edit</span><span className="font-medium text-xs">{p.lastEditedBy?.split('@')[0] || '—'}</span></div>
+                        <div className="flex justify-between"><span className="text-slate-500 dark:text-slate-400">Funder</span><span className="font-medium">{p.funder || '—'}</span></div>
+                        <div className="flex justify-between"><span className="text-slate-500 dark:text-slate-400">Status</span><span className="font-medium capitalize">{p.status || 'draft'}</span></div>
+                        <div className="flex justify-between"><span className="text-slate-500 dark:text-slate-400">Total Words</span><span className="font-medium">{(i === 0 ? wc1 : wc2).toLocaleString()}</span></div>
+                        <div className="flex justify-between"><span className="text-slate-500 dark:text-slate-400">Created by</span><span className="font-medium text-xs">{p.createdBy?.split('@')[0] || '—'}</span></div>
+                        <div className="flex justify-between"><span className="text-slate-500 dark:text-slate-400">Last edit</span><span className="font-medium text-xs">{p.lastEditedBy?.split('@')[0] || '—'}</span></div>
                       </div>
                     </div>
                   ))}
@@ -3732,7 +3772,7 @@ function ProposalsView({
                                     <div className="text-indigo-600 font-bold mb-0.5">A strengths:</div>
                                   )}
                                   {s.strengthsA?.map((st: string, j: number) => (
-                                    <div key={j} className="text-slate-500 dark:text-slate-400 dark:text-slate-500">• {st}</div>
+                                    <div key={j} className="text-slate-500 dark:text-slate-400">• {st}</div>
                                   ))}
                                 </div>
                                 <div>
@@ -3740,7 +3780,7 @@ function ProposalsView({
                                     <div className="text-violet-600 font-bold mb-0.5">B strengths:</div>
                                   )}
                                   {s.strengthsB?.map((st: string, j: number) => (
-                                    <div key={j} className="text-slate-500 dark:text-slate-400 dark:text-slate-500">• {st}</div>
+                                    <div key={j} className="text-slate-500 dark:text-slate-400">• {st}</div>
                                   ))}
                                 </div>
                               </div>
@@ -3755,7 +3795,7 @@ function ProposalsView({
                           <div className="text-xs font-bold text-emerald-700 mb-2">💡 Merge Suggestions</div>
                           <div className="space-y-1">
                             {aiComparison.mergeSuggestions.map((s: string, i: number) => (
-                              <div key={i} className="text-xs text-slate-600 dark:text-slate-400 dark:text-slate-500">• {s}</div>
+                              <div key={i} className="text-xs text-slate-600 dark:text-slate-400">• {s}</div>
                             ))}
                           </div>
                         </div>
@@ -4896,7 +4936,7 @@ The East Coast ADR Network (ECADRN) possesses the necessary logistical, programm
       {!focusMode && (
         <div className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700 px-4 sm:px-8 py-3 sm:py-4 flex flex-wrap gap-y-3 justify-between items-center">
           <div className="flex items-center gap-3 min-w-0 flex-1">
-            <button onClick={onBack} className="p-2 hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700/50 rounded-lg text-slate-400 dark:text-slate-500" aria-label="Back to proposals" title="Back to proposals">
+            <button onClick={onBack} className="p-2 hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700/50 rounded-lg text-slate-400 dark:text-slate-400" aria-label="Back to proposals" title="Back to proposals">
               <ArrowLeft size={20} />
             </button>
             <nav aria-label="Proposal breadcrumb" className="flex items-center gap-2 text-sm min-w-0">
@@ -5116,7 +5156,7 @@ The East Coast ADR Network (ECADRN) possesses the necessary logistical, programm
               </span>
             )}
             {autoSaveStatus === 'idle' && lastSavedAt && (
-              <span className="text-[9px] font-medium text-slate-400 dark:text-slate-500 flex items-center gap-1">
+              <span className="text-[9px] font-medium text-slate-400 dark:text-slate-400 flex items-center gap-1">
                 <span className="text-emerald-400">✓</span> Last saved {lastSavedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
               </span>
             )}
@@ -5822,7 +5862,7 @@ The East Coast ADR Network (ECADRN) possesses the necessary logistical, programm
                 </div>
 
                 {showVaultPicker && (
-                  <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm" onClick={() => setShowVaultPicker(false)}>
+                  <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm" onClick={() => setShowVaultPicker(false)} role="dialog" aria-modal="true" aria-label="Pick a document from the vault">
                     <div className="bg-white dark:bg-slate-900 rounded-2xl w-full max-w-lg max-h-[70vh] overflow-hidden flex flex-col shadow-2xl" onClick={(e) => e.stopPropagation()}>
                       <div className="p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
                         <div>
@@ -5895,7 +5935,7 @@ The East Coast ADR Network (ECADRN) possesses the necessary logistical, programm
                               {att.name}
                               {att.vaultId && <span className="text-[8px] font-black uppercase tracking-widest bg-indigo-50 dark:bg-slate-800 text-indigo-500 px-1 py-0.5 rounded">Vault</span>}
                             </div>
-                            <div className="text-xs text-slate-400 dark:text-slate-500">
+                            <div className="text-xs text-slate-400 dark:text-slate-400">
                               {att.vaultId
                                 ? `From vault · Added by ${att.uploadedBy?.split('@')[0] || 'Unknown'} · ${new Date(att.uploadedAt).toLocaleDateString()}`
                                 : `${(att.size / 1024).toFixed(0)}KB - Uploaded by ${att.uploadedBy?.split('@')[0] || 'Unknown'} - ${new Date(att.uploadedAt).toLocaleDateString()}`}
@@ -6520,7 +6560,7 @@ The East Coast ADR Network (ECADRN) possesses the necessary logistical, programm
           )}
 
           {showTemplateConfirm && (
-            <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
+            <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
               <motion.div 
                 initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }}
                 className="bg-white dark:bg-slate-900 rounded-3xl p-8 max-w-sm w-full shadow-2xl text-center"
@@ -6552,7 +6592,7 @@ The East Coast ADR Network (ECADRN) possesses the necessary logistical, programm
           )}
 
           {showAssignmentModal && (
-            <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
+            <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
               <motion.div 
                 initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }}
                 className="bg-white dark:bg-slate-900 rounded-3xl p-8 max-w-sm w-full shadow-2xl text-center"
@@ -6594,7 +6634,7 @@ The East Coast ADR Network (ECADRN) possesses the necessary logistical, programm
         />
       )}
       {isSaveModalOpen && (
-            <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
+            <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
               <motion.div 
                 initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }}
                 className="bg-white dark:bg-slate-900 rounded-3xl p-8 max-w-sm w-full shadow-2xl text-left"
@@ -6729,9 +6769,9 @@ function TemplateModal({ isOpen, onClose, onSelect, orgId }: { isOpen: boolean, 
         <div className="p-8 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center bg-slate-50 dark:bg-slate-800/50">
           <div>
             <h4 className="text-2xl font-bold text-slate-900 dark:text-white">Choose Template</h4>
-            <p className="text-sm text-slate-500 dark:text-slate-400 dark:text-slate-500">Pick a pre-configured structure or use your custom saved drafts.</p>
+            <p className="text-sm text-slate-500 dark:text-slate-400">Pick a pre-configured structure or use your custom saved drafts.</p>
           </div>
-          <button onClick={onClose} aria-label="Close modal" className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-slate-400 dark:text-slate-500"><X size={24} /></button>
+          <button onClick={onClose} aria-label="Close modal" className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-slate-400 dark:text-slate-400"><X size={24} /></button>
         </div>
         <div className="p-8 grid grid-cols-2 gap-6 overflow-y-auto max-h-[70vh]">
           {allTemplates.map((t, idx) => (
@@ -7177,7 +7217,7 @@ function FundersView({ funders, organization, orgId }: { funders: any[], organiz
         </div>
         <div className="flex flex-col md:flex-row gap-4 w-full md:w-auto">
           <div className="relative flex-1 md:w-64">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-400" />
             <input 
               type="text" 
               placeholder="Search name, web, stage, or sync..." 
@@ -7537,6 +7577,7 @@ function FundersView({ funders, organization, orgId }: { funders: any[], organiz
           initial={{ opacity: 0 }} animate={{ opacity: 1 }}
           className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4"
           onClick={() => setShowCompetitorModal(false)}
+          role="dialog" aria-modal="true" aria-label="Competitor comparison"
         >
           <motion.div
             initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}
@@ -8267,7 +8308,7 @@ function FunderCard({
                     }, { merge: true }).catch(err => handleFirestoreError(err, OperationType.WRITE, fundersPath));
                   }
                 }}
-                className="text-[8.5px] font-black uppercase tracking-wider px-2 py-0.5 rounded border border-indigo-200 dark:border-indigo-800/50 bg-indigo-50 dark:bg-slate-800/50 dark:bg-slate-800 text-indigo-700 hover:bg-indigo-100 cursor-pointer flex items-center gap-1"
+                className="text-[8.5px] font-black uppercase tracking-wider px-2 py-0.5 rounded border border-indigo-200 dark:border-indigo-800/50 bg-indigo-50 dark:bg-slate-800 text-indigo-700 hover:bg-indigo-100 cursor-pointer flex items-center gap-1"
                 title="Combine extracted priorities into tags automatically"
               >
                 <Sparkles size={8} /> Auto Tag
@@ -8310,7 +8351,7 @@ function FunderCard({
                             updatedAt: new Date().toISOString()
                           }, { merge: true }).catch(err => handleFirestoreError(err, OperationType.WRITE, fundersPath));
                         }}
-                        className="text-[8.5px] font-bold bg-white dark:bg-slate-900 hover:bg-amber-50 dark:bg-slate-800 border border-amber-200 text-amber-800 px-1.5 py-0.5 rounded shadow-sm transition-all cursor-pointer flex items-center gap-0.5"
+                        className="text-[8.5px] font-bold bg-white hover:bg-amber-50 dark:bg-slate-800 border border-amber-200 text-amber-800 px-1.5 py-0.5 rounded shadow-sm transition-all cursor-pointer flex items-center gap-0.5"
                         title="Click to adopt suggestion"
                       >
                         + {sug}
@@ -8448,7 +8489,7 @@ function FunderCard({
 
                 {f.intelligence?.researchConfidence && (
                   <div className="flex items-center gap-2 text-[9px] font-bold uppercase tracking-widest">
-                    <span className="text-slate-400 dark:text-slate-500">Research confidence:</span>
+                    <span className="text-slate-400 dark:text-slate-400">Research confidence:</span>
                     <span className={f.intelligence.researchConfidence === 'high' ? 'text-emerald-600' : f.intelligence.researchConfidence === 'medium' ? 'text-amber-600' : 'text-slate-400'}>
                       {f.intelligence.researchConfidence === 'high' ? '● High (web-verified)' : f.intelligence.researchConfidence === 'medium' ? '● Medium' : '○ Low'}
                     </span>
@@ -9170,7 +9211,7 @@ INSTRUCTIONS: If the user asks to edit, rewrite, improve, or change a section �
             </div>
             <div>
               <h2 className="font-black text-slate-900 text-sm tracking-tight">Agent Proposal Writer</h2>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 dark:text-slate-500">Research → Write → Review → Download</p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">Research → Write → Review → Download</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -9352,7 +9393,7 @@ INSTRUCTIONS: If the user asks to edit, rewrite, improve, or change a section �
                   <Wand2 size={14} className="text-violet-600 shrink-0" />
                   <div className="flex-1">
                     <p className="text-[11px] font-black text-slate-700 dark:text-slate-300">Voice Profile</p>
-                    <p className="text-[10px] text-slate-500 dark:text-slate-400 dark:text-slate-500">{activeVoice?.profileName || 'Default ECADRN voice'}</p>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">{activeVoice?.profileName || 'Default ECADRN voice'}</p>
                   </div>
                   {!activeVoice && (
                     <span className="text-[10px] text-amber-600 font-bold bg-amber-50 dark:bg-slate-800 px-2 py-1 rounded-lg">Train a voice profile for best results</span>
@@ -9382,7 +9423,7 @@ INSTRUCTIONS: If the user asks to edit, rewrite, improve, or change a section �
                   <p className="text-sm font-black text-slate-900 dark:text-white">
                     {step === 'researching' ? 'Phase 1 — Researching Grant...' : 'Phase 2 — Writing Proposal...'}
                   </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 dark:text-slate-500">This takes 30–60 seconds. All 9 sections are being written in full.</p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">This takes 30–60 seconds. All 9 sections are being written in full.</p>
                 </div>
               </div>
 
@@ -10662,7 +10703,7 @@ function GrantsView({
                     <div key={s.id} className="flex items-center justify-between p-3 hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700/50 border-b border-slate-100 dark:border-slate-800 last:border-0 group">
                       <div className="flex-1 cursor-pointer" onClick={() => runSavedSearch(s, false)}>
                         <p className="text-xs font-bold text-slate-700 dark:text-slate-300">{s.name}</p>
-                        <p className="text-[10px] text-slate-400 dark:text-slate-500">
+                        <p className="text-[10px] text-slate-400 dark:text-slate-400">
                           {s.geographicFocus || 'All'} · {s.filterText || 'No filter'} · {s.pipelineFilter || 'All stages'}
                         </p>
                         <p className="text-[9px] text-slate-300">by {s.createdBy || 'unknown'} · {s.createdAt ? new Date(s.createdAt).toLocaleDateString() : ''}</p>
@@ -10731,9 +10772,9 @@ function GrantsView({
         <div className="bg-indigo-50 dark:bg-slate-800 border border-indigo-200 rounded-2xl p-4 space-y-3">
           <div className="flex items-center justify-between">
             <h4 className="text-sm font-bold text-slate-700 flex items-center gap-2"><Save size={14} /> Save Current Search</h4>
-            <button onClick={() => setShowSaveSearch(false)} aria-label="Close save search" className="text-slate-400 hover:text-slate-600 dark:text-slate-400 dark:text-slate-500"><X size={16} /></button>
+            <button onClick={() => setShowSaveSearch(false)} aria-label="Close save search" className="text-slate-400 hover:text-slate-600 dark:text-slate-400"><X size={16} /></button>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 dark:text-slate-500">Saves your current filters, geographic focus, tag filter, pipeline stage, and verification toggle. Anyone on the team can re-apply it later.</p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">Saves your current filters, geographic focus, tag filter, pipeline stage, and verification toggle. Anyone on the team can re-apply it later.</p>
           <div className="flex gap-2">
             <input
               type="text"
@@ -10751,7 +10792,7 @@ function GrantsView({
               Save
             </button>
           </div>
-          <div className="flex flex-wrap gap-2 text-[10px] text-slate-500 dark:text-slate-400 dark:text-slate-500">
+          <div className="flex flex-wrap gap-2 text-[10px] text-slate-500 dark:text-slate-400">
             <span className="bg-white dark:bg-slate-900 px-2 py-1 rounded-full border border-slate-200 dark:border-slate-700">Geo: {filterGeoFocus}</span>
             <span className="bg-white dark:bg-slate-900 px-2 py-1 rounded-full border border-slate-200 dark:border-slate-700">Tag: {filterGrantTag}</span>
             <span className="bg-white dark:bg-slate-900 px-2 py-1 rounded-full border border-slate-200 dark:border-slate-700">Stage: {pipelineFilter}</span>
@@ -10771,17 +10812,17 @@ function GrantsView({
               </div>
               <div>
                 <h4 className="font-black text-slate-900 text-sm">Grant Autopilot</h4>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 dark:text-slate-500">Search → Draft → Review/Submit. Full cycle, hands-free. Includes grants from Discovery, Voice Suggestions, and ADR Network.</p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">Search → Draft → Review/Submit. Full cycle, hands-free. Includes grants from Discovery, Voice Suggestions, and ADR Network.</p>
               </div>
             </div>
-            <button onClick={() => setAutopilotOpen(false)} className="text-slate-400 hover:text-slate-600 dark:text-slate-400 dark:text-slate-500">
+            <button onClick={() => setAutopilotOpen(false)} className="text-slate-400 hover:text-slate-600 dark:text-slate-400">
               <X size={16} />
             </button>
           </div>
 
           {/* Mode Toggle */}
           <div className="flex items-center gap-4">
-            <p className="text-[11px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400 dark:text-slate-500">Mode</p>
+            <p className="text-[11px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">Mode</p>
             <div className="flex rounded-xl overflow-hidden border border-violet-200 bg-white dark:bg-slate-900">
               <button
                 onClick={() => setAutopilotMode('assisted')}
@@ -11002,7 +11043,7 @@ function GrantsView({
             placeholder="Filter opportunities by funder, focus area, or tag..." 
             className="w-full pl-12 pr-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-indigo-500 outline-none transition-all shadow-sm"
           />
-          <Search size={18} className="absolute left-4 top-3.5 text-slate-400 dark:text-slate-500" />
+          <Search size={18} className="absolute left-4 top-3.5 text-slate-400 dark:text-slate-400" />
         </div>
 
         <div className="flex flex-col sm:flex-row gap-3">
@@ -11263,7 +11304,7 @@ function GrantsView({
             <div className="mt-auto space-y-3 pt-4 border-t border-slate-50">
               <div className="flex justify-between items-center text-[10px] font-bold text-slate-400 uppercase tracking-widest">
                 <span>Geography</span>
-                <span className="text-slate-600 dark:text-slate-400 dark:text-slate-500">{g.geographicFocus}</span>
+                <span className="text-slate-600 dark:text-slate-400">{g.geographicFocus}</span>
               </div>
               <div className="flex justify-between items-center text-[10px] font-bold text-slate-400 uppercase tracking-widest">
                 <span>Allocation</span>
@@ -12092,7 +12133,7 @@ We bridge the gap between ADR theory and transformative community practice by fo
                 value={textToAnalyze}
                 onChange={(e) => setTextToAnalyze(e.target.value)}
                 placeholder="PRO TIP: Directly paste 3-5 paragraphs of your BEST writing—letters, press releases, draft proposals, standard guides, or organizational statements. Bypasses file uploads or pre-defined resources completely!"
-                className="w-full h-80 p-5 bg-slate-50 border border-slate-200 dark:border-slate-700 rounded-xl text-sm focus:bg-white dark:focus:bg-slate-800 dark:bg-slate-900 focus:ring-2 focus:ring-indigo-500 transition-all resize-none outline-none mb-4 leading-relaxed font-sans text-slate-800 placeholder:text-slate-400 dark:text-slate-500"
+                className="w-full h-80 p-5 bg-slate-50 border border-slate-200 dark:border-slate-700 rounded-xl text-sm focus:bg-white dark:focus:bg-slate-800 dark:bg-slate-900 focus:ring-2 focus:ring-indigo-500 transition-all resize-none outline-none mb-4 leading-relaxed font-sans text-slate-800 placeholder:text-slate-400 dark:text-slate-400"
               />
             </div>
           )}
@@ -12384,7 +12425,7 @@ We bridge the gap between ADR theory and transformative community practice by fo
                         <span className="text-[9px] font-bold text-slate-400 font-mono italic">{analyzedResult.suggestedFunder.website}</span>
                       </div>
                       <div className="text-right">
-                        <span className="text-[10px] font-black uppercase tracking-widest block text-slate-400 dark:text-slate-500">Match Vector</span>
+                        <span className="text-[10px] font-black uppercase tracking-widest block text-slate-400 dark:text-slate-400">Match Vector</span>
                         <span className="text-xl font-black text-emerald-500">{analyzedResult.suggestedFunder.confidence || 92}%</span>
                       </div>
                     </div>
@@ -12676,7 +12717,7 @@ We bridge the gap between ADR theory and transformative community practice by fo
                       onClick={() => injectResource(r.fullText, 'neural-scratchpad')}
                       className="py-2 px-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-indigo-100 hover:bg-slate-50 dark:hover:bg-slate-800 text-[10px] font-bold text-slate-600 rounded-xl transition-all flex items-center justify-center gap-1 uppercase tracking-wider cursor-pointer"
                     >
-                      <CheckCircle size={10} className="text-slate-400 dark:text-slate-500" /> Use Draft Scratch
+                      <CheckCircle size={10} className="text-slate-400 dark:text-slate-400" /> Use Draft Scratch
                     </button>
                     
                     <button 
@@ -13612,7 +13653,7 @@ function CalendarView({ grants, proposals }: { grants: any[], proposals: any[] }
                           <span className="w-1 h-1 bg-slate-200 rounded-full"></span>
                           <span className={`${uc.text} font-bold`}>{getRelativeTimeText(e.date)}</span>
                           {e.funder && <span className="w-1 h-1 bg-slate-200 rounded-full"></span>}
-                          {e.funder && <span className="text-slate-400 dark:text-slate-500">{e.funder}</span>}
+                          {e.funder && <span className="text-slate-400 dark:text-slate-400">{e.funder}</span>}
                         </div>
                       </div>
                     </div>
@@ -13635,7 +13676,7 @@ function CalendarView({ grants, proposals }: { grants: any[], proposals: any[] }
             return (
               <div key={colName} className="bg-slate-50 dark:bg-slate-800/50 rounded-2xl p-4 border border-slate-100 dark:border-slate-800 flex flex-col min-h-[300px]">
                 <div className="border-b border-slate-200 pb-2 mb-3 flex justify-between items-center">
-                  <h4 className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400 dark:text-slate-500">{colName}</h4>
+                  <h4 className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">{colName}</h4>
                   <span className="text-[9px] font-bold text-slate-400 bg-slate-200/50 px-1.5 py-0.5 rounded-full">{colEvents.length}</span>
                 </div>
                 
@@ -13896,14 +13937,14 @@ function AnalyticsView({ organization, proposals, grants, funders, orgId }: { or
       {totalPipeline === 0 && safeProposals.length === 0 && safeFunders.length === 0 ? (
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-12 text-center">
           <div className="w-16 h-16 rounded-2xl bg-indigo-50 dark:bg-slate-800 flex items-center justify-center mx-auto mb-4">
-            <BarChart3 size={28} className="text-indigo-400 dark:text-slate-500" />
+            <BarChart3 size={28} className="text-indigo-400 dark:text-slate-400" />
           </div>
           <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-2">No analytics data yet</h3>
           <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto mb-6">
             Analytics will populate automatically as you discover grants, draft proposals, and track funder relationships.
             Start by running Grant Discovery to build your pipeline.
           </p>
-          <div className="flex items-center justify-center gap-3 text-xs text-slate-400 dark:text-slate-500">
+          <div className="flex items-center justify-center gap-3 text-xs text-slate-400 dark:text-slate-400">
             <span className="flex items-center gap-1.5"><Search size={14} /> Discover grants</span>
             <span className="text-slate-300 dark:text-slate-600">→</span>
             <span className="flex items-center gap-1.5"><FileText size={14} /> Draft proposals</span>
@@ -13973,7 +14014,7 @@ function AnalyticsView({ organization, proposals, grants, funders, orgId }: { or
         </div>
         {totalDecided > 0 && (
           <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-600 dark:text-slate-400 dark:text-slate-500">Submission → Award Rate</span>
+            <span className="text-xs font-bold text-slate-600 dark:text-slate-400">Submission → Award Rate</span>
             <span className={`text-sm font-bold ${successRate >= 50 ? 'text-emerald-600' : successRate >= 25 ? 'text-amber-600' : 'text-rose-600'}`}>{successRate}%</span>
           </div>
         )}
@@ -13997,7 +14038,7 @@ function AnalyticsView({ organization, proposals, grants, funders, orgId }: { or
                   <div key={type}>
                     <div className="flex items-center justify-between mb-1">
                       <span className="text-xs font-bold text-slate-700 dark:text-slate-300">{type}</span>
-                      <span className="text-xs text-slate-400 dark:text-slate-500">{stats.won}W · {stats.lost}L · {stats.pending}P{stats.totalValue > 0 && ` · $${(stats.totalValue / 1000).toFixed(0)}K`}</span>
+                      <span className="text-xs text-slate-400 dark:text-slate-400">{stats.won}W · {stats.lost}L · {stats.pending}P{stats.totalValue > 0 && ` · $${(stats.totalValue / 1000).toFixed(0)}K`}</span>
                     </div>
                     <div className="flex h-4 rounded-full overflow-hidden bg-slate-100">
                       <div className="bg-emerald-50 dark:bg-slate-800" style={{ width: `${wonPct}%` }} />
@@ -14010,9 +14051,9 @@ function AnalyticsView({ organization, proposals, grants, funders, orgId }: { or
             </div>
           )}
           <div className="flex gap-4 mt-3 pt-3 border-t border-slate-100 dark:border-slate-800">
-            <span className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400 dark:text-slate-500"><span className="w-2.5 h-2.5 rounded-full bg-emerald-50 dark:bg-slate-800" />Won</span>
-            <span className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400 dark:text-slate-500"><span className="w-2.5 h-2.5 rounded-full bg-rose-400" />Lost</span>
-            <span className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400 dark:text-slate-500"><span className="w-2.5 h-2.5 rounded-full bg-amber-400" />Pending</span>
+            <span className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400"><span className="w-2.5 h-2.5 rounded-full bg-emerald-50 dark:bg-slate-800" />Won</span>
+            <span className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400"><span className="w-2.5 h-2.5 rounded-full bg-rose-400" />Lost</span>
+            <span className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400"><span className="w-2.5 h-2.5 rounded-full bg-amber-400" />Pending</span>
           </div>
         </div>
 
@@ -14061,13 +14102,13 @@ function AnalyticsView({ organization, proposals, grants, funders, orgId }: { or
                   title={`${m.proposals} proposals`}
                 />
               </div>
-              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 dark:text-slate-500">{m.label}</span>
+              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">{m.label}</span>
             </div>
           ))}
         </div>
         <div className="flex gap-4 mt-3 pt-3 border-t border-slate-100 dark:border-slate-800">
-          <span className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400 dark:text-slate-500"><span className="w-2.5 h-2.5 rounded bg-indigo-50 dark:bg-slate-800" />Grants Discovered</span>
-          <span className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400 dark:text-slate-500"><span className="w-2.5 h-2.5 rounded bg-emerald-400" />Proposals Created</span>
+          <span className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400"><span className="w-2.5 h-2.5 rounded bg-indigo-50 dark:bg-slate-800" />Grants Discovered</span>
+          <span className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400"><span className="w-2.5 h-2.5 rounded bg-emerald-400" />Proposals Created</span>
         </div>
       </div>
 
@@ -14122,13 +14163,13 @@ function AnalyticsView({ organization, proposals, grants, funders, orgId }: { or
           <Sparkles size={16} className="text-indigo-600" /> AI Insights
         </h3>
         <div className="space-y-2">
-          {totalPipeline === 0 && <p className="text-xs text-slate-600 dark:text-slate-400 dark:text-slate-500">Start by running Grant Discovery to populate your pipeline. Analytics will update automatically as you track grants and proposals.</p>}
-          {totalPipeline > 0 && conversionRates.discoveryToSubmission < 30 && <p className="text-xs text-slate-600 dark:text-slate-400 dark:text-slate-500">⚠️ Only {conversionRates.discoveryToSubmission}% of discovered grants make it to submission. Consider using Autopilot to draft proposals faster.</p>}
-          {totalDecided > 0 && successRate < 30 && <p className="text-xs text-slate-600 dark:text-slate-400 dark:text-slate-500">⚠️ Your win rate is {successRate}%. Focus on funders with higher alignment scores and use Funder Intelligence to strengthen proposals.</p>}
-          {totalDecided > 0 && successRate >= 50 && <p className="text-xs text-slate-600 dark:text-slate-400 dark:text-slate-500">✅ Strong win rate of {successRate}%. Keep tracking outcomes to identify which funder types perform best.</p>}
-          {pipeline.submitted > 5 && <p className="text-xs text-slate-600 dark:text-slate-400 dark:text-slate-500">📋 You have {pipeline.submitted} grants awaiting decision. Follow up with funders to check status.</p>}
-          {sourceStats.adrNetwork > 0 && <p className="text-xs text-slate-600 dark:text-slate-400 dark:text-slate-500">🌐 ADR Network has surfaced {sourceStats.adrNetwork} grant opportunities. These partners often have higher conversion rates.</p>}
-          {pipeline.drafting > 0 && <p className="text-xs text-slate-600 dark:text-slate-400 dark:text-slate-500">✍️ {pipeline.drafting} grants are in the drafting stage. Use the Pre-Submission Checklist to ensure quality before submitting.</p>}
+          {totalPipeline === 0 && <p className="text-xs text-slate-600 dark:text-slate-400">Start by running Grant Discovery to populate your pipeline. Analytics will update automatically as you track grants and proposals.</p>}
+          {totalPipeline > 0 && conversionRates.discoveryToSubmission < 30 && <p className="text-xs text-slate-600 dark:text-slate-400">⚠️ Only {conversionRates.discoveryToSubmission}% of discovered grants make it to submission. Consider using Autopilot to draft proposals faster.</p>}
+          {totalDecided > 0 && successRate < 30 && <p className="text-xs text-slate-600 dark:text-slate-400">⚠️ Your win rate is {successRate}%. Focus on funders with higher alignment scores and use Funder Intelligence to strengthen proposals.</p>}
+          {totalDecided > 0 && successRate >= 50 && <p className="text-xs text-slate-600 dark:text-slate-400">✅ Strong win rate of {successRate}%. Keep tracking outcomes to identify which funder types perform best.</p>}
+          {pipeline.submitted > 5 && <p className="text-xs text-slate-600 dark:text-slate-400">📋 You have {pipeline.submitted} grants awaiting decision. Follow up with funders to check status.</p>}
+          {sourceStats.adrNetwork > 0 && <p className="text-xs text-slate-600 dark:text-slate-400">🌐 ADR Network has surfaced {sourceStats.adrNetwork} grant opportunities. These partners often have higher conversion rates.</p>}
+          {pipeline.drafting > 0 && <p className="text-xs text-slate-600 dark:text-slate-400">✍️ {pipeline.drafting} grants are in the drafting stage. Use the Pre-Submission Checklist to ensure quality before submitting.</p>}
         </div>
       </div>
       </>
@@ -14331,7 +14372,7 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
         </div>
         <div className="flex flex-col md:flex-row gap-3">
           <div className="relative flex-1">
-            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
+            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-400" />
             <input
               type="text"
               aria-label="Search focus areas for ADR partners"
@@ -14396,7 +14437,7 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
         <div className="flex items-center justify-center py-16">
           <div className="flex flex-col items-center gap-3">
             <Loader2 size={32} className="animate-spin text-indigo-500" />
-            <p className="text-sm text-slate-500 dark:text-slate-400 dark:text-slate-500">Searching the web for ADR partners...</p>
+            <p className="text-sm text-slate-500 dark:text-slate-400">Searching the web for ADR partners...</p>
           </div>
         </div>
       )}
@@ -14960,7 +15001,7 @@ function TimelineView({ versions, onRevert }: { versions: any[], onRevert: (v: a
             <div className="flex-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-3xl p-6 shadow-sm group-hover:shadow-xl group-hover:border-indigo-100 transition-all">
               <div className="flex justify-between items-center mb-4">
                 <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-[10px] font-bold text-slate-500 dark:text-slate-400 dark:text-slate-500">
+                  <div className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-[10px] font-bold text-slate-500 dark:text-slate-400">
                     {v.author?.slice(0, 1).toUpperCase()}
                   </div>
                   <div>
@@ -15129,26 +15170,26 @@ function VaultView({ orgId }: { orgId: string }) {
       )}
 
       {showAdd && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm" onClick={() => setShowAdd(false)}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm" onClick={() => setShowAdd(false)} role="dialog" aria-modal="true" aria-label="Add document to vault">
           <div className="bg-white dark:bg-slate-900 rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-2xl" onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-black text-slate-900 dark:text-white">Add Document to Vault</h3>
             <div>
-              <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-1.5">Document Name *</label>
-              <input value={newDoc.name} onChange={(e) => setNewDoc(p => ({ ...p, name: e.target.value }))} placeholder="e.g. IRS 501(c)(3) Determination Letter" className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent text-sm outline-none focus:border-indigo-400" />
+              <label htmlFor="vault-doc-name" className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-1.5">Document Name *</label>
+              <input id="vault-doc-name" value={newDoc.name} onChange={(e) => setNewDoc(p => ({ ...p, name: e.target.value }))} placeholder="e.g. IRS 501(c)(3) Determination Letter" className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent text-sm outline-none focus:border-indigo-400" />
             </div>
             <div>
-              <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-1.5">Type</label>
-              <select value={newDoc.type} onChange={(e) => setNewDoc(p => ({ ...p, type: e.target.value }))} className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm outline-none focus:border-indigo-400">
+              <label htmlFor="vault-doc-type" className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-1.5">Type</label>
+              <select id="vault-doc-type" value={newDoc.type} onChange={(e) => setNewDoc(p => ({ ...p, type: e.target.value }))} className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm outline-none focus:border-indigo-400">
                 {VAULT_DOC_TYPES.map(t => <option key={t.id} value={t.id}>{t.label} — {t.hint}</option>)}
               </select>
             </div>
             <div>
-              <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-1.5">Link (Google Drive, Dropbox, etc.)</label>
-              <input value={newDoc.url} onChange={(e) => setNewDoc(p => ({ ...p, url: e.target.value }))} placeholder="https://drive.google.com/..." className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent text-sm outline-none focus:border-indigo-400" />
+              <label htmlFor="vault-doc-url" className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-1.5">Link (Google Drive, Dropbox, etc.)</label>
+              <input id="vault-doc-url" value={newDoc.url} onChange={(e) => setNewDoc(p => ({ ...p, url: e.target.value }))} placeholder="https://drive.google.com/..." className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent text-sm outline-none focus:border-indigo-400" />
             </div>
             <div>
-              <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-1.5">Notes</label>
-              <textarea value={newDoc.notes} onChange={(e) => setNewDoc(p => ({ ...p, notes: e.target.value }))} placeholder="e.g. Signed January 2026, expires never" rows={2} className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent text-sm outline-none focus:border-indigo-400 resize-none" />
+              <label htmlFor="vault-doc-notes" className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-1.5">Notes</label>
+              <textarea id="vault-doc-notes" value={newDoc.notes} onChange={(e) => setNewDoc(p => ({ ...p, notes: e.target.value }))} placeholder="e.g. Signed January 2026, expires never" rows={2} className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent text-sm outline-none focus:border-indigo-400 resize-none" />
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button onClick={() => setShowAdd(false)} className="px-4 py-2 rounded-lg text-sm font-semibold text-slate-500 hover:text-slate-700 transition-colors">Cancel</button>
@@ -15245,7 +15286,7 @@ function FunderCRMView({ funders, proposals, orgId, organization }: { funders: a
                   <div className={`w-2.5 h-2.5 rounded-full ${stage.color}`} />
                   <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">{stage.label}</span>
                 </div>
-                <span className="text-xs font-bold text-slate-400 dark:text-slate-500 bg-slate-100 dark:bg-slate-700 px-2 py-0.5 rounded-full">{stageFunders.length}</span>
+                <span className="text-xs font-bold text-slate-400 dark:text-slate-400 bg-slate-100 dark:bg-slate-700 px-2 py-0.5 rounded-full">{stageFunders.length}</span>
               </div>
               <div className="flex-1 overflow-y-auto p-3 space-y-2">
                 {stageFunders.length === 0 && (
@@ -15268,7 +15309,7 @@ function FunderCRMView({ funders, proposals, orgId, organization }: { funders: a
                           {(funder.website || '').replace(/^https?:\/\//, '')}
                         </a>
                       )}
-                      <div className="flex items-center gap-3 mt-2 text-xs text-slate-500 dark:text-slate-400 dark:text-slate-500">
+                      <div className="flex items-center gap-3 mt-2 text-xs text-slate-500 dark:text-slate-400">
                         <span className="flex items-center gap-1"><FileText size={12} /> {funderProposals.length}</span>
                         {totalAsk > 0 && <span className="flex items-center gap-1"><TrendingUp size={12} /> ${(totalAsk / 1000).toFixed(0)}K</span>}
                         {funder.contactName && <span className="flex items-center gap-1 truncate"><Users size={12} /> {funder.contactName}</span>}
