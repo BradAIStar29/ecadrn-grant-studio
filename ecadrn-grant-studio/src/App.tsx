@@ -6389,10 +6389,18 @@ The East Coast ADR Network (ECADRN) possesses the necessary logistical, programm
             ) : activeSubTab === 'timeline' ? (
               <MilestonesTimeline
                 milestones={milestones}
-                onUpdate={(updated) => {
+                onUpdate={async (updated) => {
                   setMilestones(updated);
                   const path = `organizations/${orgId}/proposals/${proposal.id}`;
-                  setDoc(doc(db, path), { milestones: updated, updatedAt: new Date().toISOString(), lastEditedBy: auth.currentUser?.email || '' }, { merge: true }).catch(() => {});
+                  try {
+                    await setDoc(doc(db, path), {
+                      milestones: updated,
+                      updatedAt: new Date().toISOString(),
+                      lastEditedBy: auth.currentUser?.email || '',
+                    }, { merge: true });
+                  } catch (e: any) {
+                    showToast('Timeline not saved: ' + (e?.message || 'permission denied'), 'error');
+                  }
                 }}
               />
             ) : activeSubTab === 'versions' ? (
@@ -8285,99 +8293,135 @@ function FunderNotesField({ funderId, initialNotes, orgId }: { funderId: string,
 function FunderDocuments({ funderId, funderName, orgId }: { funderId: string, funderName: string, orgId: string }) {
   const [documents, setDocuments] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
-  const [showUpload, setShowUpload] = useState(false);
+  const [showAdd, setShowAdd] = useState(false);
+  const [form, setForm] = useState({ name: '', url: '' });
 
   useEffect(() => {
     if (!funderId || !orgId) return;
     const path = `organizations/${orgId}/funders/${funderId}`;
     const unsub = onSnapshot(doc(db, path), (snap) => {
       setDocuments(snap.exists() ? (snap.data()?.documents || []) : []);
+    }, (err) => {
+      // Never leave the panel silently blank
+      console.warn('Funder documents listener failed:', err);
     });
     return () => unsub();
   }, [funderId, orgId]);
 
-  const handleUpload = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    setLoading(true);
+  // Documents are stored as records with a link. The free tier has no file
+  // storage, so a bare file picker would drop the file and keep only a name
+  // nobody can open — a link is something the team can actually use.
+  const persist = async (updated: any[]) => {
+    const path = `organizations/${orgId}/funders/${funderId}`;
     try {
-      const newDocs = Array.from(files).map((f: File) => ({
-        id: Math.random().toString(36).substr(2, 9),
-        name: f.name,
-        size: f.size,
-        type: f.type,
-        uploadedAt: new Date().toISOString(),
-        uploadedBy: auth.currentUser?.email || 'Unknown',
-      }));
-      const updated = [...documents, ...newDocs];
-      const path = `organizations/${orgId}/funders/${funderId}`;
-      await setDoc(doc(db, path), { documents: updated }, { merge: true });
+      await setDoc(doc(db, path), {
+        documents: updated,
+        updatedAt: new Date().toISOString(),
+      }, { merge: true });
       setDocuments(updated);
-      setShowUpload(false);
+      return true;
     } catch (err: any) {
-      console.error('Upload failed:', err);
-    } finally {
-      setLoading(false);
+      showToast('Could not save that document: ' + (err?.message || 'permission denied'), 'error');
+      return false;
+    }
+  };
+
+  const addDocument = async () => {
+    const name = form.name.trim();
+    if (!name) { showToast('Give the document a name first.', 'error'); return; }
+    let url = form.url.trim();
+    if (url && !/^https?:\/\//i.test(url)) url = 'https://' + url;
+    setLoading(true);
+    const item = {
+      id: Math.random().toString(36).slice(2, 11),
+      name,
+      url: url || null,
+      addedAt: new Date().toISOString(),
+      addedBy: auth.currentUser?.email || 'Unknown',
+    };
+    const ok = await persist([...(documents || []), item]);
+    setLoading(false);
+    if (ok) {
+      setForm({ name: '', url: '' });
+      setShowAdd(false);
+      showToast('Document saved', 'success');
     }
   };
 
   const removeDoc = async (docId: string) => {
-    const updated = documents.filter((d: any) => d.id !== docId);
-    setDocuments(updated);
-    const path = `organizations/${orgId}/funders/${funderId}`;
-    try {
-      await setDoc(doc(db, path), { documents: updated }, { merge: true });
-    } catch (err) {
-      console.error(err);
-    }
+    await persist((documents || []).filter((d: any) => d.id !== docId));
   };
 
   return (
     <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 -mx-6">
       <div className="flex items-center justify-between mb-2">
-        <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-1">
-          <PaperclipIcon size={10} /> Documents {documents.length > 0 && `(${documents.length})`}
+        <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
+          <FolderOpen size={10} /> Documents {documents.length > 0 ? `(${documents.length})` : ''}
         </span>
         <button
-          onClick={() => setShowUpload(!showUpload)}
+          onClick={() => setShowAdd(!showAdd)}
           className="text-[9px] font-bold text-indigo-600 uppercase tracking-widest hover:underline"
         >
-          {showUpload ? 'Cancel' : '+ Add'}
+          {showAdd ? 'Cancel' : '+ Add'}
         </button>
       </div>
-      {showUpload && (
-        <div className="mb-3">
+      {showAdd && (
+        <div className="mb-3 space-y-1.5">
           <input
-            type="file"
-            multiple
-            className="hidden"
-            id={`funder-doc-upload-${funderId}`}
-            onChange={(e) => handleUpload(e.target.files)}
+            type="text"
+            value={form.name}
+            onChange={(e) => setForm({ ...form, name: e.target.value })}
+            placeholder="990 filing, guidelines, annual report..."
+            aria-label="Document name"
+            className="w-full px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-[10px] font-medium outline-none focus:ring-1 focus:ring-indigo-500"
+            onKeyDown={(e) => e.key === 'Enter' && addDocument()}
+          />
+          <input
+            type="url"
+            value={form.url}
+            onChange={(e) => setForm({ ...form, url: e.target.value })}
+            placeholder="Link (optional) — paste the PDF or page URL"
+            aria-label="Document link"
+            className="w-full px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-[10px] font-medium outline-none focus:ring-1 focus:ring-indigo-500"
+            onKeyDown={(e) => e.key === 'Enter' && addDocument()}
           />
           <button
-            onClick={() => document.getElementById(`funder-doc-upload-${funderId}`)?.click()}
+            onClick={addDocument}
             disabled={loading}
-            className="w-full py-3 border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-lg text-[10px] font-bold text-slate-400 uppercase tracking-widest hover:border-indigo-300 hover:text-indigo-600 transition-colors"
+            className="w-full py-2 bg-indigo-600 text-white rounded-lg text-[9px] font-black uppercase tracking-widest hover:bg-indigo-700 disabled:opacity-50 transition-colors"
           >
-            {loading ? 'Uploading...' : '990 Filings, Guidelines, Reports...'}
+            {loading ? 'Saving...' : 'Save document'}
           </button>
         </div>
       )}
       {documents.length > 0 && (
         <div className="space-y-1.5">
           {documents.map((d: any) => (
-            <div key={d.id} className="flex items-center justify-between bg-slate-50 dark:bg-slate-800 rounded-lg px-2 py-1.5 group">
+            <div key={d.id} className="flex items-center justify-between bg-slate-50 dark:bg-slate-800 rounded-lg px-2 py-1.5 group gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <div className="w-6 h-6 rounded bg-indigo-50 dark:bg-slate-800 flex items-center justify-center flex-shrink-0">
                   <PaperclipIcon size={10} className="text-indigo-500" />
                 </div>
-                <span className="text-[10px] font-bold text-slate-600 truncate">{d.name}</span>
+                {d.url ? (
+                  <a
+                    href={d.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[10px] font-bold text-indigo-600 hover:underline truncate"
+                    title={d.url}
+                  >
+                    {d.name}
+                  </a>
+                ) : (
+                  <span className="text-[10px] font-bold text-slate-600 truncate" title={d.addedBy ? `Added by ${d.addedBy}` : undefined}>{d.name}</span>
+                )}
               </div>
               <button
                 onClick={() => {
-                  if (window.confirm(`Delete "${d.name}" from the vault? This cannot be undone.`)) removeDoc(d.id);
+                  if (window.confirm(`Remove "${d.name}" from this funder?`)) removeDoc(d.id);
                 }}
-                aria-label={`Delete ${d.name} from the vault`}
-                className="text-slate-400 hover:text-rose-500 transition-colors opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1"
+                aria-label={`Remove ${d.name}`}
+                className="text-slate-400 hover:text-rose-500 transition-colors opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1 flex-shrink-0"
               >
                 <Trash2 size={12} />
               </button>

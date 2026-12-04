@@ -302,6 +302,39 @@ describe('proposal comments: author-stamped, team-resolvable', () => {
   });
 });
 
+describe('proposal timeline milestones persist', () => {
+  const propPath = 'organizations/ecadrn-shared/proposals/p-timeline';
+  beforeEach(async () => {
+    await testEnv.withSecurityRulesDisabled(async (adminCtx) => {
+      await setDoc(doc(adminCtx.firestore(), propPath), {
+        title: 'Timeline proposal', status: 'draft', updatedAt: '2026-09-28T00:00:00Z',
+      });
+    });
+  });
+  it('a member can save milestones', () =>
+    assertSucceeds(updateDoc(doc(fsx(ALICE), propPath), {
+      milestones: [{ id: 'm1', date: '2026-10-01', title: 'Draft due', description: '' }],
+      updatedAt: '2026-09-29T00:00:00Z',
+      lastEditedBy: 'alice@ecadrn.org',
+    })));
+});
+
+describe('funder documents persist', () => {
+  const funderPath = 'organizations/ecadrn-shared/funders/f-docs';
+  beforeEach(async () => {
+    await testEnv.withSecurityRulesDisabled(async (adminCtx) => {
+      await setDoc(doc(adminCtx.firestore(), funderPath), {
+        funderName: 'Doc Foundation', relationshipStage: 'Prospect', updatedAt: '2026-09-28T00:00:00Z',
+      });
+    });
+  });
+  it('a member can attach a document record', () =>
+    assertSucceeds(updateDoc(doc(fsx(ALICE), funderPath), {
+      documents: [{ id: 'd1', name: '990 FY2025', url: 'https://example.org/990.pdf', addedBy: 'alice@ecadrn.org' }],
+      updatedAt: '2026-09-29T00:00:00Z',
+    })));
+});
+
 describe('proposal versions are append-only', () => {
   const propPath = 'organizations/ecadrn-shared/proposals/p-2';
   beforeEach(async () => {

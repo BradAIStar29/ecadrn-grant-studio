@@ -144,7 +144,9 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys()
                            .hasOnly(['funderName', 'website', 'contactName', 'relationshipStage',
                                      'notes', 'intelligence', 'lastAnalysisAt', 'updatedAt',
-                                     'tags', 'source', 'addedBy', 'createdAt', 'lastContactAt']);
+                                     'tags', 'source', 'addedBy', 'createdAt', 'lastContactAt',
+                                     // Funder documents panel
+                                     'documents']);
         allow delete: if isOrgMember(orgId) && isValidId(funderId);
       }
 
@@ -271,7 +273,9 @@ service cloud.firestore {
                                      'grantId', 'alignmentScore', 'amountMin', 'amountMax',
                                      'deadline', 'funderUrl',
                                      // Status stamps written when a proposal is submitted/awarded
-                                     'submittedAt', 'awardedAt']);
+                                     'submittedAt', 'awardedAt',
+                                     // Timeline tab
+                                     'milestones']);
         allow delete: if isOrgMember(orgId) && isValidId(proposalId);
 
         // Comments — any org member can read/write
