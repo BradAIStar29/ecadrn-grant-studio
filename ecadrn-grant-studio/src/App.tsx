@@ -3065,6 +3065,7 @@ function ProposalsView({
       onSetVoiceProfileId={onSetVoiceProfileId}
       orgId={orgId}
       user={user}
+      grants={grants}
     />;
   }
 
@@ -3092,6 +3093,13 @@ function ProposalsView({
         );
         const funderIntel = matchedFunder?.intelligence || null;
 
+        // If this proposal maps to a grant we have NOFO requirements for, use them
+        const matchedGrant = (grants || []).find((g: any) =>
+          g?.title && newProposalData.title &&
+          (g.title.toLowerCase().includes(newProposalData.title.toLowerCase()) ||
+           newProposalData.title.toLowerCase().includes(g.title.toLowerCase()))
+        );
+
         // Feed past WINNING proposals as few-shot examples so the AI mirrors funded patterns
         const winningExamples = (proposals || [])
           .filter(p => p?.status === 'awarded' || p?.status === 'approved')
@@ -3115,6 +3123,9 @@ function ProposalsView({
           funderName: newProposalData.funder,
           funderType: newProposalData.funderType || matchedFunder?.funderType || "Foundation",
           grantDescription: newProposalData.description || "General operating support for ADR programs serving early-career professionals.",
+          nofoRequirements: matchedGrant?.nofoRequirements || null,
+          pageLimit: matchedGrant?.nofoRequirements?.pageLimit || null,
+          keySelectionCriteria: Array.isArray(funderIntel?.keySelectionCriteria) ? funderIntel.keySelectionCriteria : null,
           focusAreas: newProposalData.focusAreas || (funderIntel?.givingPriorities?.join(', ')) || "ADR, Mediation, Conflict Resolution, Access to Justice",
           amountMin: newProposalData.amountMin || 25000,
           amountMax: newProposalData.amountMax || 100000,
@@ -4210,9 +4221,9 @@ function WritingTools({
 }
 
 function ProposalEditor({ 
-  proposal, onBack, organization, funders, voiceProfiles, selectedVoiceProfileId, onSetVoiceProfileId, orgId, user
+  proposal, onBack, organization, funders, voiceProfiles, selectedVoiceProfileId, onSetVoiceProfileId, orgId, user, grants = []
 }: { 
-  proposal: any, onBack: () => void, organization: any, funders: any[], voiceProfiles: any[], selectedVoiceProfileId: string | null, onSetVoiceProfileId: (id: string) => void, orgId: string, user?: any
+  proposal: any, onBack: () => void, organization: any, funders: any[], voiceProfiles: any[], selectedVoiceProfileId: string | null, onSetVoiceProfileId: (id: string) => void, orgId: string, user?: any, grants?: any[]
 }) {
   const [sections, setSections] = useState<any[]>(() => {
     return (proposal.sections || []).map((s: any) => ({
@@ -5928,10 +5939,17 @@ The East Coast ADR Network (ECADRN) possesses the necessary logistical, programm
                     onClick={async () => {
                       setRequirementsLoading(true);
                       try {
+                        // Find the source grant so its NOFO text can ground extraction
+                        const reqSourceGrant = (grants || []).find((gr: any) =>
+                          gr?.nofoText && gr.title && proposal.title &&
+                          (gr.title.toLowerCase().includes(proposal.title.toLowerCase()) ||
+                           proposal.title.toLowerCase().includes(gr.title.toLowerCase()))
+                        );
                         const result = await callAI('extract-requirements', {
                           grantTitle: proposal.title || '',
                           funderName: proposal.funder || '',
                           grantDescription: proposal.description || '',
+                          nofoText: reqSourceGrant?.nofoText || '',
                           eligibility: proposal.eligibility || '',
                           focusAreas: Array.isArray(proposal.focusAreas) ? proposal.focusAreas.join(', ') : (proposal.focusAreas || ''),
                           geographicFocus: proposal.geographicFocus || '',
@@ -9999,6 +10017,8 @@ function GrantsView({
   const [filterGeoFocus, setFilterGeoFocus] = useState('All');
   const debouncedFilterText = useDebounce(filterText, 300);
   const [filterGrantTag, setFilterGrantTag] = useState('All Tags');
+  const [filterAmount, setFilterAmount] = useState<'any' | 'under25' | '25to100' | 'over100'>('any');
+  const [filterWindow, setFilterWindow] = useState<'any' | '30' | '90'>('any');
   const [selectedAlignmentGrant, setSelectedAlignmentGrant] = useState<any | null>(null);
   const [sortBy, setSortBy] = useState<'match' | 'deadline' | 'name'>('match');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
@@ -10067,9 +10087,23 @@ function GrantsView({
           }
           await addDoc(grantsRef, {
             ...result,
+            // Keep the NOFO text (capped) and its structured rubric so the
+            // proposal writer can score-align sections later.
+            nofoText: String(text).slice(0, 120000),
+            nofoRequirements: {
+              pageLimit: result.pageLimit || null,
+              wordLimit: result.wordLimit || null,
+              requiredSections: Array.isArray(result.requiredSections) ? result.requiredSections : [],
+              evaluationCriteria: Array.isArray(result.evaluationCriteria) ? result.evaluationCriteria : [],
+              requiredAttachments: Array.isArray(result.requiredAttachments) ? result.requiredAttachments : [],
+              submissionPortal: result.submissionPortal || null,
+              registrationGates: Array.isArray(result.registrationGates) ? result.registrationGates : [],
+              reportingRequirements: Array.isArray(result.reportingRequirements) ? result.reportingRequirements : [],
+            },
             tags: autoTags,
             status: 'discovery',
             source: 'upload',
+            verified: false,
             updatedAt: new Date().toISOString()
           }).catch(e => handleFirestoreError(e, OperationType.WRITE, grantsPath));
           
@@ -10268,6 +10302,10 @@ function GrantsView({
             funderName: grant.funderName,
             funderType: grant.funderType || matchedFunder?.funderType || 'Foundation',
             grantDescription: grant.description,
+            // NOFO rubric + format limits extracted from the uploaded guidelines
+            nofoRequirements: grant.nofoRequirements || null,
+            pageLimit: grant.nofoRequirements?.pageLimit || null,
+            keySelectionCriteria: Array.isArray(funderIntel?.keySelectionCriteria) ? funderIntel.keySelectionCriteria : null,
             focusAreas: (grant.focusAreas || []).join(', ') || (funderIntel?.givingPriorities?.join(', ')) || '',
             amountMin: grant.amountMin || 25000,
             amountMax: grant.amountMax || 100000,
@@ -10492,27 +10530,47 @@ function GrantsView({
   };
 
   const [grantPage, setGrantPage] = useState(0);
-  useEffect(() => { setGrantPage(0); }, [debouncedFilterText, filterGeoFocus, filterGrantTag, sortBy, sortOrder, hideUnverified, pipelineFilter]);
+  useEffect(() => { setGrantPage(0); }, [debouncedFilterText, filterGeoFocus, filterGrantTag, filterAmount, filterWindow, sortBy, sortOrder, hideUnverified, pipelineFilter]);
 
   const filteredGrants = grants
     .filter(g => {
       if (hideUnverified) {
-        if (g.verified === false) return false;
-        if (g.source === 'discovery' && g.verified !== true) return false;
+        // Allowlist: only live federal records, explicitly verified records,
+        // or records whose source was confirmed by 'Verify source'.
+        const isLiveFederal = g.source === 'grants.gov';
+        const isSourceVerified = g.verification?.status === 'verified';
+        if (!isLiveFederal && g.verified !== true && !isSourceVerified) return false;
       }
       const matchText = g.title?.toLowerCase().includes(debouncedFilterText.toLowerCase()) || 
                         g.funderName?.toLowerCase().includes(debouncedFilterText.toLowerCase()) ||
                         (g.focusAreas && g.focusAreas.some((fa: string) => fa.toLowerCase().includes(debouncedFilterText.toLowerCase()))) ||
                         (g.tags && g.tags.some((tg: string) => tg.toLowerCase().includes(debouncedFilterText.toLowerCase())));
-      const matchGeo = filterGeoFocus === 'All' || g.geographicFocus === filterGeoFocus;
+      // Federal records carry no geographicFocus — treat them as National so a
+      // National filter doesn't hide every federal grant.
+      const grantGeo = g.geographicFocus || (g.source === 'grants.gov' ? 'National' : '');
+      const matchGeo = filterGeoFocus === 'All' || grantGeo === filterGeoFocus;
       const matchTag = filterGrantTag === 'All Tags' || (g.tags || []).includes(filterGrantTag);
-      return matchText && matchGeo && matchTag;
+      // Award-size filter (uses whichever amount field the record carries)
+      const amt = Number(g.amountMax || g.amount || g.amountMin || 0);
+      const matchAmount =
+        filterAmount === 'any' ? true :
+        filterAmount === 'under25' ? (amt === 0 || amt < 25000) :
+        filterAmount === '25to100' ? (amt === 0 || (amt >= 25000 && amt <= 100000)) :
+        filterAmount === 'over100' ? (amt >= 100000) : true;
+      // Deadline window
+      const dl = deadlineEndOfDay(g.deadline);
+      const daysLeft = dl ? (dl - Date.now()) / 86400000 : Infinity;
+      const matchWindow =
+        filterWindow === 'any' ? true :
+        filterWindow === '30' ? daysLeft <= 30 :
+        filterWindow === '90' ? daysLeft <= 90 : true;
+      return matchText && matchGeo && matchTag && matchAmount && matchWindow;
     })
     .sort((a, b) => {
       let valA, valB;
       if (sortBy === 'match') {
-        valA = a.missionFitScore || 0;
-        valB = b.missionFitScore || 0;
+        valA = a.ecadrnAlignmentScore ?? a.missionFitScore ?? 0;
+        valB = b.ecadrnAlignmentScore ?? b.missionFitScore ?? 0;
       } else if (sortBy === 'deadline') {
         valA = a.deadline ? new Date(a.deadline).getTime() : Infinity;
         valB = b.deadline ? new Date(b.deadline).getTime() : Infinity;
@@ -10834,9 +10892,21 @@ function GrantsView({
                         }
                         return addDoc(grantsRef, {
                           ...result,
+                          nofoText: String(text).slice(0, 120000),
+                          nofoRequirements: {
+                            pageLimit: result.pageLimit || null,
+                            wordLimit: result.wordLimit || null,
+                            requiredSections: Array.isArray(result.requiredSections) ? result.requiredSections : [],
+                            evaluationCriteria: Array.isArray(result.evaluationCriteria) ? result.evaluationCriteria : [],
+                            requiredAttachments: Array.isArray(result.requiredAttachments) ? result.requiredAttachments : [],
+                            submissionPortal: result.submissionPortal || null,
+                            registrationGates: Array.isArray(result.registrationGates) ? result.registrationGates : [],
+                            reportingRequirements: Array.isArray(result.reportingRequirements) ? result.reportingRequirements : [],
+                          },
                           tags: autoTags,
                           status: 'discovery',
                           source: 'upload',
+                          verified: false,
                           updatedAt: new Date().toISOString()
                         });
                       })
@@ -10950,6 +11020,35 @@ function GrantsView({
             </select>
           </div>
 
+          <div className="flex bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-1.5 items-center gap-2 shadow-sm w-full md:w-52">
+            <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest shrink-0">Award:</span>
+            <select
+              value={filterAmount}
+              onChange={(e) => setFilterAmount(e.target.value as any)}
+              aria-label="Filter by award size"
+              className="bg-transparent border-none outline-none text-xs font-bold text-indigo-600 focus:ring-0 cursor-pointer flex-1 w-full"
+            >
+              <option value="any">Any amount</option>
+              <option value="under25">Under $25k</option>
+              <option value="25to100">$25k – $100k</option>
+              <option value="over100">Over $100k</option>
+            </select>
+          </div>
+
+          <div className="flex bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-1.5 items-center gap-2 shadow-sm w-full md:w-52">
+            <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest shrink-0">Due:</span>
+            <select
+              value={filterWindow}
+              onChange={(e) => setFilterWindow(e.target.value as any)}
+              aria-label="Filter by deadline window"
+              className="bg-transparent border-none outline-none text-xs font-bold text-indigo-600 focus:ring-0 cursor-pointer flex-1 w-full"
+            >
+              <option value="any">Any deadline</option>
+              <option value="30">Next 30 days</option>
+              <option value="90">Next 90 days</option>
+            </select>
+          </div>
+
           <div className="flex bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-1.5 items-center gap-2 shadow-sm w-full md:w-56">
             <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest shrink-0">Tag Fit:</span>
             <select
@@ -11008,7 +11107,7 @@ function GrantsView({
               <span className={`text-[10px] font-black uppercase tracking-tighter px-2 py-0.5 rounded ${
                 g.missionFitScore >= 80 ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
               }`}>
-                Match: {g.missionFitScore || 0}%
+                Match: {g.ecadrnAlignmentScore ?? g.missionFitScore ?? 0}%
               </span>
               {g.verified === false && (
                 <span className="text-[9px] font-black uppercase tracking-tighter px-2 py-0.5 rounded bg-amber-50 dark:bg-slate-800 text-amber-600 border border-amber-200 flex items-center gap-1">
@@ -12488,7 +12587,7 @@ We bridge the gap between ADR theory and transformative community practice by fo
                       <span className="text-[9px] font-semibold text-slate-450 block">{g.funderName}</span>
                     </div>
                     <span className="shrink-0 bg-emerald-50 dark:bg-slate-800 text-emerald-800 text-[8px] font-black uppercase px-2 py-0.5 border border-emerald-100 rounded tracking-wider">
-                      ECADRN: {g.ecadrnAlignmentScore || g.missionFitScore || 85}%
+                      ECADRN: {(g.ecadrnAlignmentScore ?? g.missionFitScore) != null ? `${g.ecadrnAlignmentScore ?? g.missionFitScore}%` : 'not scored'}
                     </span>
                   </div>
                   <div className="mt-2 pt-2 border-t border-slate-200 dark:border-slate-700/40 flex items-center justify-between text-[10px]">

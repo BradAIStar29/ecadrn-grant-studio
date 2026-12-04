@@ -644,6 +644,23 @@ IMPORTANT: Use the funder intelligence above to:
 - If recent grants show a pattern (e.g. preference for community-based programs), emphasize that alignment`
         : '';
 
+      const nofoSection = (data.nofoRequirements || data.keySelectionCriteria || data.pageLimit)
+        ? `
+FUNDER SCORING RUBRIC & FORMAT LIMITS (from the NOFO — this decides whether the draft wins):
+${data.pageLimit ? `Total page/word limit: ${data.pageLimit}` : ''}
+${Array.isArray(data.keySelectionCriteria) && data.keySelectionCriteria.length ? `Selection criteria: ${JSON.stringify(data.keySelectionCriteria)}` : ''}
+${Array.isArray(data.nofoRequirements?.evaluationCriteria) && data.nofoRequirements.evaluationCriteria.length ? `Scoring rubric: ${JSON.stringify(data.nofoRequirements.evaluationCriteria)}` : ''}
+${Array.isArray(data.nofoRequirements?.requiredSections) && data.nofoRequirements.requiredSections.length ? `Required sections: ${JSON.stringify(data.nofoRequirements.requiredSections)}` : ''}
+${Array.isArray(data.nofoRequirements?.requiredAttachments) && data.nofoRequirements.requiredAttachments.length ? `Required attachments (reference them where relevant): ${JSON.stringify(data.nofoRequirements.requiredAttachments)}` : ''}
+
+HOW TO USE THE RUBRIC:
+- Allocate depth to sections by rubric weight: the highest-weighted criteria get the most specific evidence, data, and detail.
+- Mirror the rubric's own vocabulary in headings and topic sentences so a reviewer scoring against it finds the language they expect.
+- Respect every stated page/word limit. Do NOT produce content that would exceed a stated limit.
+- Never invent rubric weights, page limits, or attachments that are not listed above.
+`
+        : '';
+
       const winningExamplesSection = Array.isArray(data.winningExamples) && data.winningExamples.length > 0
         ? `
 WINNING PROPOSAL EXAMPLES (real proposals from this organization that were FUNDED):
@@ -676,6 +693,7 @@ Award range: $${data.amountMin}–$${data.amountMax}
 Eligibility: ${data.eligibility}
 Geographic focus: ${data.geographicFocus}
 ${funderIntelSection}
+${nofoSection}
 ${winningExamplesSection}
 
 VOICE PROFILE:
@@ -1237,12 +1255,15 @@ Deadline: ${data.deadline || 'Not specified'}
 ORGANIZATION PROFILE:
 ${safeTruncateContext(data.orgProfile || {}, 2500)}
 
+${data.nofoText ? `FULL NOFO / GUIDELINES TEXT (authoritative source — prefer it over the summary fields above):
+${String(data.nofoText).slice(0, 60000)}
+` : ''}
 RULES:
 1. Each requirement must be ONE concrete, checkable action or qualification (e.g. "Hold active 501(c)(3) status", "Provide 2 letters of support from community partners", "Submit budget not exceeding $75,000", "Operate within California").
 2. Set "isEligibilityGate" true ONLY for hard gates that would disqualify the application outright (legal status, geography, budget cap, deadline registration).
 3. Set "orgStatus" to "met", "unmet", or "unknown" based ONLY on what the org profile states. Use "unknown" liberally — do not guess.
-4. Derive requirements ONLY from the grant info provided. Do NOT invent requirements not implied by the text.
-5. If the grant info is too vague to extract a category of requirements, add a note to "missingInfo" describing what guideline details should be confirmed on the funder's website.
+4. Derive requirements ONLY from the grant info and NOFO text provided. If the NOFO text is present, it is authoritative. Do NOT invent requirements, page limits, rubric weights, attachments, or portal names that are not stated. When a detail is not stated, leave it null / empty and record it in "missingInfo".
+5. Also extract the SCORING RUBRIC and FORMAT LIMITS — these decide whether a draft wins. Quote weights and limits exactly as written (e.g. "30 points", "20 pages", "10% indirect").
 
 OUTPUT FORMAT — Respond ONLY with this exact JSON. No preamble. No markdown fences.
 {
@@ -1255,7 +1276,14 @@ OUTPUT FORMAT — Respond ONLY with this exact JSON. No preamble. No markdown fe
       "note": "string — brief guidance on how to satisfy it, or '' if obvious"
     }
   ],
-  "missingInfo": ["string — guideline details that could not be determined from the info provided"]
+  "missingInfo": ["string — guideline details that could not be determined from the info provided"],
+  "pageLimit": "string | null — total page/word limit exactly as stated",
+  "requiredSections": [{ "name": "string", "limit": "string | null — page/word limit for this section if stated" }],
+  "evaluationCriteria": [{ "criterion": "string", "weight": "string | null — points or % exactly as stated", "description": "string — what reviewers look for" }],
+  "requiredAttachments": ["string — attachment named in the NOFO"],
+  "submissionPortal": "string | null — portal/site named in the NOFO",
+  "registrationGates": ["string — e.g. active SAM.gov registration + UEI, Grants.gov workspace access, LOI invite — only if stated"],
+  "reportingRequirements": ["string — post-award reporting obligations if stated"]
 }`;
 
     case 'align-grant-ecadrn':
@@ -1297,17 +1325,38 @@ Proposal A: ${safeTruncateContext(data.proposalA, 4000)}
 Proposal B: ${safeTruncateContext(data.proposalB, 4000)}`;
 
     case 'analyze-uploaded-grant':
-      return `Analyze this grant document and extract key information. Return JSON with:
-- "grantTitle" (string): grant name
-- "funderName" (string): funding organization
-- "deadline" (string): application deadline if found
-- "amount" (string): funding amount if found
-- "focusAreas" (array of strings): key focus areas
-- "eligibility" (array of strings): eligibility requirements
-- "summary" (string): brief summary
+      return `You are a grant compliance analyst. Read this grant document (NOFO / RFP / guidelines) and extract the facts an applicant needs to submit a compliant, fundable application.
 
-Document text:
-${(data.text || '').slice(0, 8000)}`;
+GROUNDING RULES — FOLLOW EXACTLY:
+1. Extract ONLY what the document states. Never add a requirement, deadline, amount, page limit, or rubric weight that is not in the text.
+2. If a field is not stated, return null for it (or an empty array). Do NOT guess or use typical values.
+3. Quote numeric limits exactly as written (e.g. "25 pages", "15% indirect cap").
+
+OUTPUT FORMAT — Respond ONLY with JSON, no fences:
+{
+  "grantTitle": string,
+  "funderName": string,
+  "deadline": string | null,
+  "deadlineTime": string | null,
+  "amount": string | null,
+  "awardMin": number | null,
+  "awardMax": number | null,
+  "focusAreas": string[],
+  "eligibility": string[],
+  "summary": string,
+  "pageLimit": string | null,
+  "wordLimit": string | null,
+  "requiredSections": [{ "name": string, "limit": string | null }],
+  "evaluationCriteria": [{ "criterion": string, "weight": string | null, "description": string }],
+  "requiredAttachments": string[],
+  "submissionPortal": string | null,
+  "registrationGates": string[],
+  "reportingRequirements": string[],
+  "contactInfo": string | null
+}
+
+Document text (authoritative — the ONLY source for these facts):
+${(data.text || '').slice(0, 60000)}`;
 
     case 'analyze-voice':
       return `Analyze the following documents to identify the organization's unique writing voice and style. Return JSON with:
