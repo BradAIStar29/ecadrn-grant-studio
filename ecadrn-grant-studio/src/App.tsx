@@ -169,6 +169,12 @@ const WALKTHROUGH_STEPS = [
     highlight: "sidebar-nav"
   },
   {
+    title: "One Connected Pipeline",
+    tab: 'dashboard',
+    content: "Every module hands off to the next, so nothing is a dead end. A funder card shows how many grants and proposals it has and opens outreach in one click; a grant card opens its proposal or drafts an email to its funder; a proposal's Status control moves the linked grant's stage and logs the change on the funder's timeline. Sent outreach is written to that same timeline automatically, stamped with who sent it, so the whole team sees one history.",
+    highlight: "sidebar-nav"
+  },
+  {
     title: "Personal & Team Workspaces",
     tab: 'dashboard',
     content: "Use the workspace switcher at the top of the sidebar to toggle between your Personal workspace (private to you) and the Team workspace (shared with all @ecadrn.org members). Every proposal, grant, and funder record is kept separate between workspaces.",
@@ -211,13 +217,13 @@ const WALKTHROUGH_STEPS = [
     highlight: "funders-view"
   },
   {
-    title: "NEW: ADR Network Finder",
+    title: "ADR Network Finder",
     tab: 'network',
     content: "Search the web to discover ADR organizations, university programs, law school clinics, community mediation centers, bar associations, and foundations across the US that have donated to or partnered with nonprofits like ECADRN. Results show funding type (direct grant, sponsorship, partnership), estimated funding ranges, contact info, and partnership potential. Save any result to your Funder Database or send it to Autopilot.",
     highlight: "network-view"
   },
   {
-    title: "✦ NEW: Grant Analytics",
+    title: "Grant Analytics",
     tab: 'analytics',
     content: "Track your success rate, pipeline conversion, awarded value, and win/loss breakdowns by funder type. See monthly activity trends, grant discovery sources, and AI-powered insights to optimize your grant strategy. The conversion funnel shows how grants move from discovery through submission to award.",
     highlight: "analytics-view"
@@ -247,19 +253,19 @@ const WALKTHROUGH_STEPS = [
     highlight: "chat-view"
   },
   {
-    title: "✦ NEW: Visual Version Diff",
+    title: "Visual Version Diff",
     tab: 'proposals',
     content: "Every time you save a proposal version, a visual diff viewer lets you compare changes side-by-side or inline. Emerald highlights show additions, rose shows deletions, with per-section word counts. Click 'Diff' for the visual view or 'AI' for smart analysis of whether each change is an improvement or regression.",
     highlight: "proposals-view"
   },
   {
-    title: "✦ NEW: Real-Time Collaboration",
+    title: "Real-Time Collaboration",
     tab: 'proposals',
     content: "When teammates open the same proposal, you'll see their colored avatars in the header — with an amber pulse ring when they're actively editing. Section tabs show who's working where. Click 'Feed' to open the live activity panel showing viewing, editing, and commenting actions in real time.",
     highlight: "proposals-view"
   },
   {
-    title: "✦ NEW: Funder Relationship Timeline",
+    title: "Funder Relationship Timeline",
     tab: 'funders',
     content: "Every funder card now has a relationship timeline at the bottom. AI research events are auto-logged, and you can manually log calls, meetings, emails, and notes. Each interaction type has its own colored icon — building a complete history of your relationship with every funder over time.",
     highlight: "funders-view"
@@ -267,17 +273,17 @@ const WALKTHROUGH_STEPS = [
   {
     title: "Document Vault",
     tab: 'vault',
-    content: "New: The Doc Vault holds your org's standard application documents — 501(c)(3) letter, W-9, board list, audited financials, letters of support. Add them once, then attach them to any proposal in one click from the Attachments tab. No more hunting for the same files every application.",
+    content: "The Doc Vault holds your org's standard application documents — 501(c)(3) letter, W-9, board list, audited financials, letters of support. Add them once, then attach them to any proposal in one click from the Attachments tab. No more hunting for the same files every application.",
     highlight: "sidebar-nav"
   },
   {
     title: "Compliance Checklist",
     tab: 'proposals',
-    content: "New: Open any proposal and click the 'Requirements' tab. The AI reads the grant's eligibility criteria and builds a checkable compliance list — 501(c)(3) status, geographic restrictions, budget caps, required documents, formatting rules. Red-flagged eligibility gates warn you before you submit something that would be disqualified.",
+    content: "Open any proposal and click the 'Requirements' tab. The AI reads the grant's eligibility criteria and builds a checkable compliance list — 501(c)(3) status, geographic restrictions, budget caps, required documents, formatting rules. Red-flagged eligibility gates warn you before you submit something that would be disqualified.",
     highlight: "dashboard-overview"
   },
   {
-    title: "✦ NEW: AI Model Selector",
+    title: "AI Model Selector",
     tab: 'dashboard',
     content: "In Settings → AI Model, choose how the AI runs: Smart mode (recommended) auto-falls-back through a 7-model free chain (3.8 → 3.6 → 3.5-Lite → 3.1-Lite → 3 Flash → 2.5 → 2.5-Lite) on rate limits or high demand — or pin a specific model to start there. A live status dot shows which model is currently serving. The AI is locked to ECADRN — every prompt is stamped with the ECADRN mission and serves no other organization.",
     highlight: "dashboard-overview"
@@ -529,6 +535,27 @@ export default function App() {
   const [firestoreHealth, setFirestoreHealth] = useState<null | "ok" | "error">(null);
   const [activeTab, setActiveTab] = useState<Tab>('dashboard');
   const [agentWriteIntent, setAgentWriteIntent] = useState<{ mode: 'full' | 'loi' | 'section', nonce: number } | null>(null);
+
+  // Cross-feature handoffs. Each tab can open another with its context already
+  // filled in, so a funder leads to its grants, a grant to its proposal, and
+  // anything with a funder to a ready-to-send outreach draft.
+  type OutreachIntent = { funderId?: string; funderName?: string; proposalId?: string; emailType?: string; nonce: number };
+  const [outreachIntent, setOutreachIntent] = useState<OutreachIntent | null>(null);
+  const [grantFunderIntent, setGrantFunderIntent] = useState<{ funderName: string; nonce: number } | null>(null);
+  const [proposalOpenIntent, setProposalOpenIntent] = useState<{ proposalId: string; nonce: number } | null>(null);
+
+  const startOutreach = (intent: Omit<OutreachIntent, 'nonce'>) => {
+    setOutreachIntent({ ...intent, nonce: Date.now() });
+    setActiveTab('outreach');
+  };
+  const showFunderGrants = (funderName: string) => {
+    setGrantFunderIntent({ funderName, nonce: Date.now() });
+    setActiveTab('grants');
+  };
+  const openProposalById = (proposalId: string) => {
+    setProposalOpenIntent({ proposalId, nonce: Date.now() });
+    setActiveTab('proposals');
+  };
   const [isSidebarOpen, setIsSidebarOpen] = useState(() => {
     try { return JSON.parse(safeLocalStorage.getItem('ecadrn_prefs') || '{}').sidebarDefault !== 'closed'; } catch { return true; }
   });
@@ -2407,12 +2434,12 @@ CORE PROGRAMS:
               transition={{ duration: 0.2 }}
             >
             {activeTab === 'dashboard' && <DashboardView organization={organization} proposals={proposals} grants={grants} funders={funders} onStartTour={startOrResumeTour} onExportMaster={exportMasterMarkdown} />}
-            {activeTab === 'proposals' && <ProposalsView grants={grants} onOpenAgentWrite={(mode: 'full' | 'loi' | 'section') => { setAgentWriteIntent({ mode, nonce: Date.now() }); setActiveTab('grants'); }} proposals={proposals} proposalsLoaded={proposalsLoaded} organization={organization} funders={funders} voiceProfiles={voiceProfiles} selectedVoiceProfileId={selectedVoiceProfileId} onSetVoiceProfileId={setSelectedVoiceProfileId} orgId={orgId} user={user} onExportDocx={exportProposalAsDocx} onExportPdf={exportProposalAsPdf} onPrintProposal={printProposal} onWinLossAnalysis={runWinLossAnalysis} winLossResults={winLossResults} />}
-            {activeTab === 'funders' && <FundersView funders={funders} organization={organization} orgId={orgId} />}
-            {activeTab === 'grants' && <GrantsView grants={grants} organization={organization} voiceProfiles={voiceProfiles} selectedVoiceProfileId={selectedVoiceProfileId} orgId={orgId} user={user} funders={funders} onDetectRecurring={detectRecurringGrant} recurringResults={recurringResults} onOpenProposals={() => setActiveTab('proposals')} agentWriteIntent={agentWriteIntent} />}
+            {activeTab === 'proposals' && <ProposalsView grants={grants} onOpenAgentWrite={(mode: 'full' | 'loi' | 'section') => { setAgentWriteIntent({ mode, nonce: Date.now() }); setActiveTab('grants'); }} proposals={proposals} proposalsLoaded={proposalsLoaded} organization={organization} funders={funders} voiceProfiles={voiceProfiles} selectedVoiceProfileId={selectedVoiceProfileId} onSetVoiceProfileId={setSelectedVoiceProfileId} orgId={orgId} user={user} onExportDocx={exportProposalAsDocx} onExportPdf={exportProposalAsPdf} onPrintProposal={printProposal} onWinLossAnalysis={runWinLossAnalysis} winLossResults={winLossResults} openIntent={proposalOpenIntent} onStartOutreach={startOutreach} />}
+            {activeTab === 'funders' && <FundersView funders={funders} organization={organization} orgId={orgId} grants={grants} proposals={proposals} onStartOutreach={startOutreach} onViewGrants={showFunderGrants} />}
+            {activeTab === 'grants' && <GrantsView grants={grants} organization={organization} voiceProfiles={voiceProfiles} selectedVoiceProfileId={selectedVoiceProfileId} orgId={orgId} user={user} funders={funders} proposals={proposals} onDetectRecurring={detectRecurringGrant} recurringResults={recurringResults} onOpenProposals={() => setActiveTab('proposals')} onOpenProposal={openProposalById} onStartOutreach={startOutreach} funderFilterIntent={grantFunderIntent} agentWriteIntent={agentWriteIntent} />}
             {activeTab === 'voice' && <VoiceView organization={organization} profiles={voiceProfiles} selectedProfileId={selectedVoiceProfileId} onSetSelectedProfileId={setSelectedVoiceProfileId} funders={funders} grants={grants} orgId={orgId} />}
-            {activeTab === 'outreach' && <OutreachView organization={organization} funders={funders} proposals={proposals} orgId={orgId} />}
-            {activeTab === 'chat' && <ChatView organization={organization} proposals={proposals} />}
+            {activeTab === 'outreach' && <OutreachView organization={organization} funders={funders} proposals={proposals} orgId={orgId} intent={outreachIntent} />}
+            {activeTab === 'chat' && <ChatView organization={organization} proposals={proposals} grants={grants} funders={funders} />}
             {activeTab === 'calendar' && <CalendarView grants={grants} proposals={proposals} />}
             {activeTab === 'network' && <AdrNetworkView organization={organization} orgId={orgId} user={user} />}
             {activeTab === 'analytics' && <AnalyticsView organization={organization} proposals={proposals} grants={grants} funders={funders} orgId={orgId} />}
@@ -3025,13 +3052,23 @@ function PriorityItem({ label, urgency, date }: PriorityItemProps) {
 }
 
 function ProposalsView({ 
-  proposals, proposalsLoaded, organization, funders, voiceProfiles, selectedVoiceProfileId, onSetVoiceProfileId, orgId, user, onExportDocx, onExportPdf, onPrintProposal, onWinLossAnalysis, winLossResults, onOpenAgentWrite, grants = []
+  proposals, proposalsLoaded, organization, funders, voiceProfiles, selectedVoiceProfileId, onSetVoiceProfileId, orgId, user, onExportDocx, onExportPdf, onPrintProposal, onWinLossAnalysis, winLossResults, onOpenAgentWrite, grants = [], openIntent = null, onStartOutreach
 }: { 
-  proposals: any[], proposalsLoaded: boolean, organization: any, funders: any[], voiceProfiles: any[], selectedVoiceProfileId: string | null, onSetVoiceProfileId: (id: string) => void, orgId: string, user?: any, onExportDocx?: (p: any) => void, onExportPdf?: (p: any) => void, onPrintProposal?: (p: any) => void, onWinLossAnalysis?: (p: any, outcome: 'awarded' | 'declined') => void, winLossResults?: any, onOpenAgentWrite?: (mode: 'full' | 'loi' | 'section') => void, grants?: any[]
+  proposals: any[], proposalsLoaded: boolean, organization: any, funders: any[], voiceProfiles: any[], selectedVoiceProfileId: string | null, onSetVoiceProfileId: (id: string) => void, orgId: string, user?: any, onExportDocx?: (p: any) => void, onExportPdf?: (p: any) => void, onPrintProposal?: (p: any) => void, onWinLossAnalysis?: (p: any, outcome: 'awarded' | 'declined') => void, winLossResults?: any, onOpenAgentWrite?: (mode: 'full' | 'loi' | 'section') => void, grants?: any[],
+  openIntent?: { proposalId: string; nonce: number } | null,
+  onStartOutreach?: (intent: { funderName?: string; funderId?: string; proposalId?: string; emailType?: string }) => void,
 }) {
   const [selectedProposal, setSelectedProposal] = useState<any>(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [showNewForm, setShowNewForm] = useState(false);
+
+  // Opened from a grant card or a funder — jump straight into that proposal
+  useEffect(() => {
+    if (!openIntent?.proposalId) return;
+    const target = (proposals || []).find((p: any) => p.id === openIntent.proposalId);
+    if (target) setSelectedProposal(target);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openIntent?.nonce, proposals.length]);
   const [showTemplateModal, setShowTemplateModal] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -3107,6 +3144,7 @@ function ProposalsView({
       orgId={orgId}
       user={user}
       grants={grants}
+      onStartOutreach={onStartOutreach}
     />;
   }
 
@@ -4262,9 +4300,10 @@ function WritingTools({
 }
 
 function ProposalEditor({ 
-  proposal, onBack, organization, funders, voiceProfiles, selectedVoiceProfileId, onSetVoiceProfileId, orgId, user, grants = []
+  proposal, onBack, organization, funders, voiceProfiles, selectedVoiceProfileId, onSetVoiceProfileId, orgId, user, grants = [], onStartOutreach
 }: { 
-  proposal: any, onBack: () => void, organization: any, funders: any[], voiceProfiles: any[], selectedVoiceProfileId: string | null, onSetVoiceProfileId: (id: string) => void, orgId: string, user?: any, grants?: any[]
+  proposal: any, onBack: () => void, organization: any, funders: any[], voiceProfiles: any[], selectedVoiceProfileId: string | null, onSetVoiceProfileId: (id: string) => void, orgId: string, user?: any, grants?: any[],
+  onStartOutreach?: (intent: { funderId?: string; funderName?: string; proposalId?: string; emailType?: string }) => void,
 }) {
   const [sections, setSections] = useState<any[]>(() => {
     return (proposal.sections || []).map((s: any) => ({
@@ -4680,6 +4719,16 @@ The East Coast ADR Network (ECADRN) possesses the necessary logistical, programm
           await updateDoc(gRef, { pipelineStage: stage, updatedAt: now, ...gStamp }).catch(() => {});
         }
       }
+      // Submitted or awarded proposals belong in the funder's history too
+      if (next === 'submitted' || next === 'awarded') {
+        logFunderProposalEvent({
+          orgId,
+          funderName: proposal.funder,
+          funders,
+          type: next === 'submitted' ? 'proposal_submitted' : 'award',
+          title: proposal.title,
+        });
+      }
       showToast(`Status set to ${next}`, 'success');
     } catch (err: any) {
       setProposalStatus(prev);
@@ -5053,6 +5102,23 @@ The East Coast ADR Network (ECADRN) possesses the necessary logistical, programm
             >
               <Maximize size={16} /> Focus Mode
             </button>
+            {proposal.funder && onStartOutreach && (
+              <button
+                onClick={() => {
+                  const matchedFunder = (funders || []).find((f: any) => funderNameMatches(f.funderName || f.name, proposal.funder));
+                  onStartOutreach({
+                    funderId: matchedFunder?.id,
+                    funderName: proposal.funder,
+                    proposalId: proposal.id,
+                    emailType: 'followup',
+                  });
+                }}
+                className="flex items-center gap-2 text-[10px] font-bold text-slate-500 uppercase tracking-widest hover:text-indigo-600 transition-colors whitespace-nowrap"
+                title={`Draft a follow-up email to ${proposal.funder} about this proposal`}
+              >
+                <Mail size={16} /> Outreach
+              </button>
+            )}
             <button 
               onClick={() => setShowTemplateConfirm(true)}
               className="flex items-center gap-2 text-[10px] font-bold text-slate-500 uppercase tracking-widest hover:text-indigo-600 transition-colors whitespace-nowrap"
@@ -6881,7 +6947,11 @@ function TemplateModal({ isOpen, onClose, onSelect, orgId }: { isOpen: boolean, 
   );
 }
 
-function FundersView({ funders, organization, orgId }: { funders: any[], organization: any, orgId: string }) {
+function FundersView({ funders, organization, orgId, grants = [], proposals = [], onStartOutreach, onViewGrants }: {
+  funders: any[], organization: any, orgId: string, grants?: any[], proposals?: any[],
+  onStartOutreach?: (intent: { funderName?: string; funderId?: string; proposalId?: string; emailType?: string }) => void,
+  onViewGrants?: (funderName: string) => void,
+}) {
   const [researchingId, setResearchingId] = useState<string | null>(null);
   const [isResearchingNew, setIsResearchingNew] = useState(false);
   const [newFunderUrl, setNewFunderUrl] = useState('');
@@ -7178,6 +7248,9 @@ function FundersView({ funders, organization, orgId }: { funders: any[], organiz
           relationshipStage: 'Prospect',
           tags: autoTags,
           intelligence: data,
+          // Team attribution: everyone can see who brought this funder in
+          addedBy: auth.currentUser?.email || '',
+          createdAt: new Date().toISOString(),
           lastAnalysisAt: new Date().toISOString(),
           updatedAt: new Date().toISOString()
         }).catch(e => handleFirestoreError(e, OperationType.WRITE, fundersPath));
@@ -7636,6 +7709,10 @@ function FundersView({ funders, organization, orgId }: { funders: any[], organiz
             STAGES={STAGES}
             onTagClick={setFilterTag}
             onAnalyzeCompetitors={analyzeCompetitors}
+            linkedGrants={(grants || []).filter((g: any) => funderNameMatches(f.funderName || f.name, g.funderName))}
+            linkedProposals={(proposals || []).filter((p: any) => funderNameMatches(f.funderName || f.name, p.funder))}
+            onStartOutreach={onStartOutreach}
+            onViewGrants={onViewGrants}
           />
         )) : (
           <div className="col-span-full py-12 text-center text-slate-400 italic bg-white dark:bg-slate-900 rounded-xl border border-dashed border-slate-200 dark:border-slate-700">
@@ -7788,6 +7865,54 @@ function FundersView({ funders, organization, orgId }: { funders: any[], organiz
 }
 
 // ── Funder Relationship Timeline ─────────────────────────────────────────────
+// Loose but safe funder-name matching: exact after normalising, or one name
+// containing the other when both are long enough to be meaningful.
+const normalizeFunderName = (v: any) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+function funderNameMatches(a: any, b: any) {
+  const x = normalizeFunderName(a), y = normalizeFunderName(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  if (x.length < 6 || y.length < 6) return false;
+  return x.includes(y) || y.includes(x);
+}
+
+// Records proposal activity on the matching funder's relationship timeline, so
+// the funder history tells the whole story without anyone re-typing it.
+async function logFunderProposalEvent(opts: {
+  orgId: string;
+  funderName?: string;
+  funders?: any[];
+  type: 'proposal_created' | 'proposal_submitted' | 'award';
+  title?: string;
+}) {
+  const { orgId, funderName, funders, type, title } = opts;
+  if (!orgId || !funderName) return;
+  try {
+    let funder: any = (funders || []).find((f: any) => funderNameMatches(f.funderName || f.name, funderName));
+    if (!funder) {
+      const snap = await getDocs(query(
+        collection(db, `organizations/${orgId}/funders`),
+        where('funderName', '==', funderName),
+        limit(5)
+      ));
+      funder = snap.docs.map((d: any) => ({ id: d.id, ...d.data() }))
+        .find((f: any) => funderNameMatches(f.funderName, funderName));
+    }
+    if (!funder?.id) return;
+    await addDoc(collection(db, `organizations/${orgId}/funders/${funder.id}/interactions`), {
+      type,
+      description: type === 'proposal_created'
+        ? `Proposal drafted: ${title || 'Untitled'}`
+        : type === 'proposal_submitted'
+          ? `Proposal submitted: ${title || 'Untitled'}`
+          : `Award received: ${title || 'Untitled'}`,
+      timestamp: new Date().toISOString(),
+      author: auth.currentUser?.email || 'Unknown',
+      funderName: funder.funderName || funderName,
+    });
+  } catch { /* timeline logging is best-effort */ }
+}
+
 function FunderTimeline({ funderId, funderName, orgId }: { funderId: string, funderName: string, orgId: string }) {
   const [interactions, setInteractions] = useState<any[]>([]);
   const [newNote, setNewNote] = useState('');
@@ -8076,12 +8201,16 @@ function FunderDocuments({ funderId, funderName, orgId }: { funderId: string, fu
 }
 
 function FunderCard({ 
-  f, isEditing, isResearching, editData, onEdit, onCancelEdit, onSaveEdit, onResearch, setEditData, STAGES, onTagClick, orgId, onAnalyzeCompetitors
+  f, isEditing, isResearching, editData, onEdit, onCancelEdit, onSaveEdit, onResearch, setEditData, STAGES, onTagClick, orgId, onAnalyzeCompetitors,
+  linkedGrants = [], linkedProposals = [], onStartOutreach, onViewGrants
 }: { 
   f: any, isEditing: boolean, isResearching: boolean, editData: any, onEdit: () => void, 
   onCancelEdit: () => any, onSaveEdit: () => any, onResearch: () => any, setEditData: (d: any) => void, STAGES: string[],
   onTagClick: (tag: string) => void,
-  key?: any, orgId: string, onAnalyzeCompetitors?: (f: any) => void
+  key?: any, orgId: string, onAnalyzeCompetitors?: (f: any) => void,
+  linkedGrants?: any[], linkedProposals?: any[],
+  onStartOutreach?: (intent: { funderId?: string; funderName?: string; emailType?: string }) => void,
+  onViewGrants?: (funderName: string) => void,
 }) {
   const [customTagInput, setCustomTagInput] = useState('');
   const [inlineTagText, setInlineTagText] = useState('');
@@ -8584,6 +8713,41 @@ function FunderCard({
             </>
           )}
 
+          {/* Pipeline: this funder's opportunities and proposals, and outreach */}
+          {(() => {
+            const name = f.funderName || f.name || '';
+            const gCount = (linkedGrants || []).length;
+            const pCount = (linkedProposals || []).length;
+            return (
+              <div className="mt-2 mb-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Pipeline</span>
+                  <span className="text-[9px] font-bold text-slate-500 dark:text-slate-400">
+                    {gCount} {gCount === 1 ? 'grant' : 'grants'} · {pCount} {pCount === 1 ? 'proposal' : 'proposals'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={() => onStartOutreach?.({ funderId: f.id, funderName: name, emailType: 'introduction' })}
+                    className="flex items-center gap-1.5 text-[9px] font-black uppercase tracking-widest px-2.5 py-1.5 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 transition-colors"
+                    title={`Draft an outreach email to ${name}`}
+                  >
+                    <Mail size={10} /> Outreach
+                  </button>
+                  {onViewGrants && (
+                    <button
+                      onClick={() => onViewGrants(name)}
+                      className="flex items-center gap-1.5 text-[9px] font-black uppercase tracking-widest px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                      title={`Show ${name}'s grant opportunities`}
+                    >
+                      <Target size={10} /> Grants {gCount > 0 ? `(${gCount})` : ''}
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Funder Documents */}
           <FunderDocuments funderId={f.id} funderName={f.funderName || f.name || 'Unknown'} orgId={orgId} />
 
@@ -8591,8 +8755,9 @@ function FunderCard({
           <FunderTimeline funderId={f.id} funderName={f.funderName || f.name || 'Unknown'} orgId={orgId} />
 
           <div className="bg-slate-50 dark:bg-slate-800 px-4 py-3 border-t border-slate-100 dark:border-slate-800 mt-auto -mx-6 -mb-6 flex justify-between items-center">
-            <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">
+            <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest truncate max-w-[60%]" title={f.addedBy ? `Added by ${f.addedBy}` : undefined}>
               Last Sync: {f.lastAnalysisAt || f.updatedAt ? new Date(f.lastAnalysisAt || f.updatedAt).toLocaleDateString() : 'N/A'}
+              {f.addedBy ? ` · ${f.addedBy}` : ''}
             </span>
             <div className="flex gap-4">
               <button 
@@ -8631,6 +8796,10 @@ function AgentProposalWriter({
   orgId: string,
   prefillGrant?: any,
   onOpenProposals?: () => void,
+  onOpenProposal?: (proposalId: string) => void,
+  onStartOutreach?: (intent: { funderName?: string; funderId?: string; proposalId?: string; emailType?: string }) => void,
+  proposals?: any[],
+  funderFilterIntent?: { funderName: string; nonce: number } | null,
   initialDocumentType?: 'full' | 'loi' | 'section'
 }) {
   const [step, setStep] = useState<'input' | 'researching' | 'writing' | 'review'>('input');
@@ -8987,6 +9156,14 @@ INSTRUCTIONS: If the user asks to edit, rewrite, improve, or change a section �
         { merge: true }
       ).catch(() => { /* grant link is best-effort; the proposal is already saved */ });
     }
+
+    // The funder's timeline should show that a proposal now exists
+    logFunderProposalEvent({
+      orgId,
+      funderName: research?.funderName || '',
+      type: 'proposal_created',
+      title: research?.grantTitle || grantName || 'Untitled proposal',
+    });
 
     return docRef.id;
   };
@@ -9768,6 +9945,10 @@ function GrantsView({
   onDetectRecurring,
   recurringResults = {},
   onOpenProposals,
+  onOpenProposal,
+  onStartOutreach,
+  proposals = [],
+  funderFilterIntent = null,
   agentWriteIntent = null
 }: { 
   grants: any[], 
@@ -9780,6 +9961,10 @@ function GrantsView({
   onDetectRecurring?: (grant: any) => void,
   recurringResults?: Record<string, any>,
   onOpenProposals?: () => void,
+  onOpenProposal?: (proposalId: string) => void,
+  onStartOutreach?: (intent: { funderName?: string; funderId?: string; proposalId?: string; emailType?: string }) => void,
+  proposals?: any[],
+  funderFilterIntent?: { funderName: string; nonce: number } | null,
   agentWriteIntent?: { mode: 'full' | 'loi' | 'section', nonce: number } | null
 }) {
   const [isDiscovering, setIsDiscovering] = useState(false);
@@ -10127,6 +10312,15 @@ function GrantsView({
 
   const [aligningId, setAligningId] = useState<string | null>(null);
   const [filterText, setFilterText] = useState('');
+
+  // Arriving from a funder card — show that funder's opportunities
+  useEffect(() => {
+    if (!funderFilterIntent?.funderName) return;
+    setFilterText(funderFilterIntent.funderName);
+    setPipelineFilter('All');
+    setGrantPage(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [funderFilterIntent?.nonce]);
   const [filterGeoFocus, setFilterGeoFocus] = useState('All');
   const debouncedFilterText = useDebounce(filterText, 300);
   const [filterGrantTag, setFilterGrantTag] = useState('All Tags');
@@ -10457,11 +10651,35 @@ function GrantsView({
           ];
 
           const status = autopilotMode === 'full' ? 'submitted' : 'review';
+          const nowIso = new Date().toISOString();
           const proposalRef = await addDoc(proposalsRef, {
             title: grant.title, funder: grant.funderName, description: grant.description,
             sections, status, createdBy: user?.email || 'autopilot', lastEditedBy: 'Autopilot',
             source: 'autopilot', autopilot: true, matchScore: grant.matchScore,
-            updatedAt: new Date().toISOString(), createdAt: new Date().toISOString()
+            // Link back to the source grant so the pipeline stays connected
+            grantId: grant.id || null,
+            deadline: grant.deadline || '',
+            updatedAt: nowIso, createdAt: nowIso,
+            ...(autopilotMode === 'full' ? { submittedAt: nowIso } : {}),
+          });
+
+          // Keep the grant's own pipeline stage truthful
+          if (grant.id) {
+            await setDoc(doc(db, 'organizations', orgId, 'grants', grant.id), {
+              proposalId: proposalRef.id,
+              pipelineStage: autopilotMode === 'full' ? 'Submitted' : 'Drafting',
+              updatedAt: nowIso,
+              ...(autopilotMode === 'full' ? { submittedAt: nowIso } : {}),
+            }, { merge: true }).catch(() => {});
+          }
+
+          // And show it on the funder's timeline
+          logFunderProposalEvent({
+            orgId,
+            funderName: grant.funderName,
+            funders,
+            type: autopilotMode === 'full' ? 'proposal_submitted' : 'proposal_created',
+            title: grant.title,
           });
 
           if (autopilotMode === 'full') {
@@ -11414,6 +11632,36 @@ function GrantsView({
                 <Bot size={12} />
                 ✦ Agent Write Full Proposal
               </button>
+
+              {/* The grant's own pipeline: its proposal and its funder's outreach */}
+              {(() => {
+                const linked = (proposals || []).filter((p: any) => p.grantId === g.id);
+                if (linked.length === 0 && !g.funderName) return null;
+                return (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    {linked.length > 0 && (
+                      <button
+                        onClick={(e) => { e.stopPropagation(); onOpenProposal?.(linked[0].id); }}
+                        className="flex items-center gap-1.5 text-[9px] font-black uppercase tracking-widest px-2.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-900 bg-indigo-50 dark:bg-indigo-950/30 text-indigo-700 hover:bg-indigo-100 transition-colors"
+                        title={`Open "${linked[0].title}"`}
+                      >
+                        <FileText size={10} />
+                        {linked.length === 1 ? 'Open proposal' : `${linked.length} proposals`}
+                      </button>
+                    )}
+                    {g.funderName && (
+                      <button
+                        onClick={(e) => { e.stopPropagation(); onStartOutreach?.({ funderName: g.funderName, proposalId: linked[0]?.id, emailType: 'introduction' }); }}
+                        className="flex items-center gap-1.5 text-[9px] font-black uppercase tracking-widest px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                        title={`Draft an outreach email to ${g.funderName}`}
+                      >
+                        <Mail size={10} />
+                        Outreach funder
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
           </div>
         )) : (
           <div className="col-span-full bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 p-12 text-center shadow-sm">
@@ -12838,7 +13086,7 @@ async function sendDeadlineAlertEmail(urgent: any[], toEmail: string, userName: 
   });
 }
 
-function OutreachView({ organization, funders, proposals, orgId }: { organization: any, funders: any[], proposals: any[], orgId: string }) {
+function OutreachView({ organization, funders, proposals, orgId, intent }: { organization: any, funders: any[], proposals: any[], orgId: string, intent?: { funderId?: string; funderName?: string; proposalId?: string; emailType?: string; nonce: number } | null }) {
   const [showGuide, setShowGuide] = useState(false);
 
   const guideSteps = [
@@ -12853,6 +13101,7 @@ function OutreachView({ organization, funders, proposals, orgId }: { organizatio
     { title: "Replay This Guide", content: "Click the ? icon any time to reopen this guide. All 9 steps are always available." }
   ];
   const [selectedFunderId, setSelectedFunderId] = useState<string>('');
+  const [manualFunderName, setManualFunderName] = useState<string>('');
   const [emailType, setEmailType] = useState<'introduction' | 'loi' | 'followup' | 'thankyou'>('introduction');
   const [relatedProposalId, setRelatedProposalId] = useState<string>('');
   const [generatedEmail, setGeneratedEmail] = useState<string>('');
@@ -12877,7 +13126,34 @@ function OutreachView({ organization, funders, proposals, orgId }: { organizatio
   const [inboxSearchInput, setInboxSearchInput] = useState('');
   const [openMessage, setOpenMessage] = useState<any>(null);
 
-  const selectedFunder = funders.find(f => f.id === selectedFunderId);
+  const selectedFunder = (funders || []).find(f => f.id === selectedFunderId);
+  const manualName = manualFunderName.trim();
+  // Either a tracked funder or a typed-in one — outreach shouldn't require the CRM
+  const outreachFunderName = selectedFunder ? (selectedFunder.funderName || selectedFunder.name || '') : manualName;
+  const hasOutreachFunder = Boolean(selectedFunder || (selectedFunderId === '__manual__' && manualName));
+
+  // Opened from a funder card, a grant or a proposal — start composing with that
+  // context already chosen instead of making the user re-pick it.
+  useEffect(() => {
+    if (!intent) return;
+    setOutreachMode('compose');
+    if (intent.emailType) setEmailType(intent.emailType as any);
+    if (intent.proposalId) setRelatedProposalId(intent.proposalId);
+    if (intent.funderId) {
+      setSelectedFunderId(intent.funderId);
+    } else if (intent.funderName) {
+      const name = intent.funderName.trim().toLowerCase();
+      const hit = (funders || []).find((f: any) =>
+        (f.funderName || '').trim().toLowerCase() === name
+      );
+      setSelectedFunderId(hit ? hit.id : '__manual__');
+      if (!hit) {
+        setManualFunderName(intent.funderName);
+        showToast(`"${intent.funderName}" isn't in your funder database yet — added it to this draft. Track it in Funders to keep the history.`, 'info');
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [intent?.nonce]);
 
   const loadOutreachLog = async () => {
     if (!orgId) { setLogLoading(false); return; }
@@ -12904,21 +13180,46 @@ function OutreachView({ organization, funders, proposals, orgId }: { organizatio
     try {
       const subjMatch = generatedEmail.match(/^Subject:\s*(.+)$/m);
       await addDoc(collection(db, `organizations/${orgId}/outreach`), {
-        funderId: selectedFunderId || '',
-        funderName: selectedFunder?.funderName || selectedFunder?.name || '(no funder selected)',
+        funderId: selectedFunder?.id || '',
+        funderName: outreachFunderName || '(no funder selected)',
         emailType,
         subject: subjMatch ? subjMatch[1].trim() : '',
         body: generatedEmail,
         status,
         proposalId: relatedProposalId || '',
+        createdBy: auth.currentUser?.email || '',
         createdAt: new Date().toISOString(),
       });
+      if (status === 'sent') {
+        await logToFunderTimeline({
+          funderId: selectedFunder?.id,
+          funderName: outreachFunderName,
+          subject: subjMatch ? subjMatch[1].trim() : '',
+        });
+      }
       showToast(status === 'sent' ? '✓ Logged as sent' : '✓ Draft saved to your outreach log', 'success');
       loadOutreachLog();
     } catch (err: any) {
       showToast('Could not save to the outreach log: ' + (err?.message || 'unknown error'), 'error');
     } finally {
       setSavingLog(false);
+    }
+  };
+
+  // Anything sent to a tracked funder belongs on that funder's timeline, so the
+  // relationship history stays complete without anyone re-typing it.
+  const logToFunderTimeline = async (entry: { funderId?: string; funderName?: string; subject?: string }) => {
+    if (!entry.funderId || !orgId) return;
+    try {
+      await addDoc(collection(db, `organizations/${orgId}/funders/${entry.funderId}/interactions`), {
+        type: 'email_sent',
+        description: `Outreach email sent${entry.subject ? `: ${entry.subject}` : ''}`,
+        timestamp: new Date().toISOString(),
+        author: auth.currentUser?.email || 'Unknown',
+        funderName: entry.funderName || '',
+      });
+    } catch (e) {
+      console.warn('Could not add to funder timeline:', e);
     }
   };
 
@@ -12930,6 +13231,7 @@ function OutreachView({ organization, funders, proposals, orgId }: { organizatio
         sentAt: new Date().toISOString(),
       });
       setOutreachLog(prev => prev.map(x => x.id === entry.id ? { ...x, status: 'sent', sentAt: new Date().toISOString() } : x));
+      await logToFunderTimeline({ funderId: entry.funderId, funderName: entry.funderName, subject: entry.subject });
       showToast('✓ Marked as sent', 'success');
     } catch (err: any) {
       showToast('Could not update that entry: ' + (err?.message || 'unknown error'), 'error');
@@ -12964,16 +13266,16 @@ function OutreachView({ organization, funders, proposals, orgId }: { organizatio
   };
 
   const generateEmail = async () => {
-    if (!selectedFunder) return;
+    if (!hasOutreachFunder) return;
     setIsGenerating(true);
     setGeneratedEmail('');
     try {
       const result = await callAI('generate-outreach-email', {
         emailType,
         funder: {
-          name: selectedFunder.funderName || selectedFunder.name,
-          priorities: selectedFunder.givingPriorities || selectedFunder.notes || '',
-          analysis: selectedFunder.aiAnalysis || ''
+          name: outreachFunderName,
+          priorities: selectedFunder?.givingPriorities || selectedFunder?.notes || '',
+          analysis: selectedFunder?.aiAnalysis || ''
         },
         organization: {
           name: organization?.name || 'ECADRN',
@@ -12985,7 +13287,7 @@ function OutreachView({ organization, funders, proposals, orgId }: { organizatio
           funder: relatedProposal.funder,
           description: relatedProposal.description || ''
         } : null,
-        funderIntelligence: selectedFunder.intelligence || null,
+        funderIntelligence: selectedFunder?.intelligence || null,
         voiceProfile: organization?.voiceProfile || null
       });
       if (typeof result === 'string') {
@@ -13102,7 +13404,18 @@ function OutreachView({ organization, funders, proposals, orgId }: { organizatio
               {(funders || []).map(f => (
                 <option key={f.id} value={f.id}>{f.funderName || f.name}</option>
               ))}
+              <option value="__manual__">➕ Another funder (not tracked yet)</option>
             </select>
+            {selectedFunderId === '__manual__' && (
+              <input
+                type="text"
+                value={manualFunderName}
+                onChange={(e) => setManualFunderName(e.target.value)}
+                placeholder="Funder name, e.g. Ford Foundation"
+                aria-label="Funder name"
+                className="w-full mt-2 px-4 py-2.5 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-medium text-slate-700 focus:ring-2 focus:ring-indigo-500 outline-none bg-white dark:bg-slate-900"
+              />
+            )}
           </div>
 
           {/* Related Proposal (optional) */}
@@ -13124,7 +13437,7 @@ function OutreachView({ organization, funders, proposals, orgId }: { organizatio
 
           <button
             onClick={generateEmail}
-            disabled={!selectedFunderId || isGenerating}
+            disabled={!hasOutreachFunder || isGenerating}
             className="w-full py-3 bg-indigo-600 text-white rounded-xl font-black text-xs uppercase tracking-widest hover:bg-indigo-700 disabled:opacity-50 transition-all flex items-center justify-center gap-2 shadow-lg shadow-indigo-100"
           >
             {isGenerating ? <><RefreshCw size={14} className="animate-spin" /> Composing…</> : <><Mail size={14} /> Generate Outreach Email</>}
@@ -13415,6 +13728,7 @@ function OutreachView({ organization, funders, proposals, orgId }: { organizatio
                   <p className="text-[10px] text-slate-400 mt-1">
                     {entry.createdAt ? new Date(entry.createdAt).toLocaleDateString() : ''}
                     {entry.sentAt ? ` · sent ${new Date(entry.sentAt).toLocaleDateString()}` : ''}
+                    {entry.createdBy ? ` · ${entry.createdBy}` : ''}
                   </p>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
@@ -13477,11 +13791,36 @@ function OutreachStat({ label, value, color }: { label: string, value: string, c
 }
 
 
-function ChatView({ organization, proposals }: { organization: any, proposals: any[] }) {
+function ChatView({ organization, proposals, grants = [], funders = [] }: { organization: any, proposals: any[], grants?: any[], funders?: any[] }) {
   const [input, setInput] = useState('');
   const [messages, setMessages] = useState<{role: 'user' | 'assistant', text: string}[]>([
     { role: 'assistant', text: `Hello! I'm your AI Grant Advisor for ${organization?.name || 'ECADRN'}. I can help with grant strategy and proposal writing — and I know every feature in this app, so ask me "what does X do?" about anything. You currently have ${proposals?.length || 0} active projects. Try a quick-start question below.` }
   ]);
+
+  // Give the advisor the actual pipeline, so its advice reflects what's really
+  // in the workspace rather than generic grant strategy.
+  const pipelineSummary = (() => {
+    const ps = proposals || [], gs = grants || [], fs = funders || [];
+    const byStatus = (status: string) => ps.filter((p: any) => p.status === status).length;
+    const verified = gs.filter((g: any) => g.verified === true || g.source === 'grants.gov' || g.verification?.status === 'verified').length;
+    const upcoming = gs
+      .filter((g: any) => g.deadline && deadlineEndOfDay(g.deadline) && (deadlineEndOfDay(g.deadline) as number) > Date.now())
+      .sort((a: any, b: any) => (deadlineEndOfDay(a.deadline) as number) - (deadlineEndOfDay(b.deadline) as number))
+      .slice(0, 3)
+      .map((g: any) => `${g.title} (${g.funderName || 'unknown funder'}) due ${new Date(deadlineEndOfDay(g.deadline) as number).toLocaleDateString()}`);
+    const funderStages = fs.reduce((acc: Record<string, number>, f: any) => {
+      const st = f.relationshipStage || 'Prospect';
+      acc[st] = (acc[st] || 0) + 1;
+      return acc;
+    }, {});
+    return [
+      `Proposals: ${ps.length} total — ${byStatus('draft')} draft, ${byStatus('review')} in review, ${byStatus('submitted')} submitted, ${byStatus('awarded')} awarded, ${byStatus('declined')} declined.`,
+      `Grants tracked: ${gs.length} (${verified} verified from real sources).`,
+      upcoming.length ? `Next deadlines: ${upcoming.join('; ')}.` : 'No upcoming grant deadlines recorded.',
+      `Funders: ${fs.length} tracked${fs.length ? ` — ${Object.entries(funderStages).map(([k, v]) => `${v} ${k}`).join(', ')}` : ''}.`,
+      `Active voice profile: ${organization?.voiceProfile?.profileName || 'default ECADRN voice'}.`,
+    ].join(' ');
+  })();
 
   const QUICK_QUESTIONS = [
     { label: 'What can this app do?', prompt: 'Walk me through every feature of this app and what each one does.' },
@@ -13500,7 +13839,7 @@ function ChatView({ organization, proposals }: { organization: any, proposals: a
       const res = await callAI<{ raw?: string } | string>('chat', {
         userMessage: userMsg,
         orgProfile: organization,
-        pipelineSummary: `Currently managing ${(proposals || []).length} proposals and ${(proposals || []).filter(p => p.status === 'draft').length} drafts.`
+        pipelineSummary,
       });
       // Worker returns { raw: text } for plain-text AI responses
       const text = typeof res === 'string' ? res : (res as any).raw || JSON.stringify(res);
@@ -13950,7 +14289,6 @@ function PageGuide({ isOpen, onClose, title, steps }: { isOpen: boolean, onClose
   if (!isOpen) return null;
 
   const currentStep = steps[Math.min(step, steps.length - 1)];
-  const isNew = currentStep.title.startsWith('NEW:') || currentStep.title.includes('Autopilot') || currentStep.title.includes('Team') || currentStep.title.includes('Verified');
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/60 backdrop-blur-md p-6 text-left" onClick={onClose}>
@@ -13968,13 +14306,8 @@ function PageGuide({ isOpen, onClose, title, steps }: { isOpen: boolean, onClose
             <div>
               <div className="flex items-center gap-2 mb-2">
                 <span className="text-[9px] font-black text-indigo-200 uppercase tracking-[0.2em]">{title} Guide</span>
-                {isNew && (
-                  <span className="text-[8px] font-black uppercase tracking-widest bg-amber-400 text-amber-900 px-2 py-0.5 rounded-full">
-                    ✦ New Feature
-                  </span>
-                )}
               </div>
-              <h4 className="text-xl font-black text-white tracking-tight leading-tight">{currentStep.title.replace('NEW: ', '')}</h4>
+              <h4 className="text-xl font-black text-white tracking-tight leading-tight">{currentStep.title}</h4>
             </div>
             <button onClick={onClose} className="p-2 text-indigo-200 hover:text-white transition-colors rounded-xl hover:bg-white dark:bg-slate-900/10">
               <X size={20} />
@@ -14525,7 +14858,10 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
         },
         lastAnalysisAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
-        source: 'adr-network'
+        source: 'adr-network',
+        // Team attribution — the whole workspace sees who tracked this funder
+        addedBy: auth.currentUser?.email || '',
+        createdAt: new Date().toISOString(),
       }).catch(e => handleFirestoreError(e, OperationType.WRITE, fundersPath));
       showToast('✓ Saved to Funder Database: ' + partner.name, 'success');
     } catch (err: any) {

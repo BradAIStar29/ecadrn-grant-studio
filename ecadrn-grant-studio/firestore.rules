@@ -79,12 +79,22 @@ service cloud.firestore {
              data.updatedAt is string;
     }
 
+    function isValidInteraction(data) {
+      return data.keys().hasAll(['type', 'description', 'timestamp']) &&
+             data.type is string && data.type.size() > 0 && data.type.size() <= 40 &&
+             data.description is string && data.description.size() > 0 && data.description.size() <= 4000 &&
+             data.timestamp is string && data.timestamp.size() <= 40 &&
+             (!('author' in data) || (data.author is string && data.author.size() <= 200));
+    }
+
     function isValidOutreach(data) {
       return data.keys().hasAll(['funderName', 'body', 'status', 'createdAt']) &&
              data.funderName is string && data.funderName.size() <= 300 &&
              data.body is string && data.body.size() <= 60000 &&
              data.status is string && data.status in ['draft', 'sent'] &&
-             data.createdAt is string;
+             data.createdAt is string &&
+             (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 200)) &&
+             (!('sentAt' in data) || (data.sentAt is string && data.sentAt.size() <= 40));
     }
 
     function isValidTemplate(data) {
@@ -133,8 +143,22 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys()
                            .hasOnly(['funderName', 'website', 'contactName', 'relationshipStage',
                                      'notes', 'intelligence', 'lastAnalysisAt', 'updatedAt',
-                                     'tags', 'source']);
+                                     'tags', 'source', 'addedBy', 'createdAt', 'lastContactAt']);
         allow delete: if isOrgMember(orgId) && isValidId(funderId);
+      }
+
+      // ── Funder interactions (relationship timeline) ──────────────────────────
+      // Missing until now: the subcollection fell through to the global deny,
+      // so logged calls, meetings and notes were silently rejected.
+      match /funders/{funderId}/interactions/{interactionId} {
+        allow get:    if isOrgMember(orgId) && isValidId(funderId) && isValidId(interactionId);
+        allow list:   if isOrgMember(orgId) && isValidId(funderId);
+        allow create: if isOrgMember(orgId) && isValidId(funderId) && isValidId(interactionId) &&
+                         isValidInteraction(incoming());
+        allow update: if isOrgMember(orgId) && isValidId(funderId) && isValidId(interactionId) &&
+                         isValidInteraction(incoming()) &&
+                         incoming().timestamp == existing().timestamp;
+        allow delete: if isOrgMember(orgId) && isValidId(funderId) && isValidId(interactionId);
       }
 
       // ── Voice Profiles ───────────────────────────────────────────────────────
@@ -244,7 +268,9 @@ service cloud.firestore {
                                      // Agent Write reformat + grant linkage
                                      'documentType', 'originalSections', 'formattedTo', 'formatNotes',
                                      'grantId', 'alignmentScore', 'amountMin', 'amountMax',
-                                     'deadline', 'funderUrl']);
+                                     'deadline', 'funderUrl',
+                                     // Status stamps written when a proposal is submitted/awarded
+                                     'submittedAt', 'awardedAt']);
         allow delete: if isOrgMember(orgId) && isValidId(proposalId);
 
         // Comments — any org member can read/write
