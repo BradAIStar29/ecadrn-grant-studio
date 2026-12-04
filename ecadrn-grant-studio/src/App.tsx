@@ -510,6 +510,26 @@ const deadlineEndOfDay = (raw: any): number => {
   const t = new Date(s).getTime();
   return isNaN(t) ? 0 : t;
 };
+// Notifications are stored per recipient uid, so a comment or status change has
+// to know who the other people are. Presence and the Google connection records
+// are the two org-scoped places a member's email maps to a uid.
+async function resolveMemberUids(orgId: string): Promise<Record<string, string>> {
+  const map: Record<string, string> = {};
+  const collect = (snap: any) => {
+    snap.docs.forEach((d: any) => {
+      const email = String(d.data()?.userEmail || d.data()?.email || '').toLowerCase();
+      if (email && !map[email]) map[email] = d.id;
+    });
+  };
+  try {
+    collect(await getDocs(collection(db, `organizations/${orgId}/members`)));
+  } catch { /* directory may not exist yet */ }
+  try {
+    collect(await getDocs(collection(db, `organizations/${orgId}/googleConnections`)));
+  } catch { /* not every member connects Google */ }
+  return map;
+}
+
 const isDeadlineFuture = (raw: any): boolean => {
   const t = deadlineEndOfDay(raw);
   return t > 0 && t > Date.now();
@@ -914,6 +934,16 @@ export default function App() {
     }, (error) => {
       handleFirestoreError(error, OperationType.LIST, notifPath);
     });
+
+    // Team directory heartbeat — keeps a member row so teammates' emails can
+    // resolve to uids for notifications and assignments.
+    if (user?.uid && user?.email) {
+      setDoc(doc(db, `organizations/${orgId}/members/${user.uid}`), {
+        uid: user.uid,
+        email: user.email,
+        lastSeen: new Date().toISOString(),
+      }, { merge: true }).catch(() => { /* directory is best-effort */ });
+    }
 
     // Load Organization
     const orgPath = `organizations/${orgId}`;
@@ -2326,9 +2356,31 @@ CORE PROGRAMS:
                      </div>
                      <div className="max-h-64 overflow-y-auto">
                        {notifications.length > 0 ? notifications.map(n => (
-                         <div key={n.id} className="p-4 border-b border-slate-50 last:border-0 hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700/50 transition-colors cursor-pointer">
-                           <p className="text-xs text-slate-900 font-medium mb-1">{n.message}</p>
-                           <span className="text-[9px] text-slate-400 dark:text-slate-400">{new Date(n.timestamp).toLocaleString()}</span>
+                         <div
+                           key={n.id}
+                           role={n.link ? 'button' : undefined}
+                           tabIndex={n.link ? 0 : undefined}
+                           onClick={() => {
+                             if (!n.link) return;
+                             setDoc(doc(db, `organizations/${orgId}/notifications`, n.id), { read: true }, { merge: true }).catch(() => {});
+                             setShowNotifications(false);
+                             openProposalById(n.link);
+                           }}
+                           onKeyDown={(e) => {
+                             if (n.link && (e.key === 'Enter' || e.key === ' ')) {
+                               e.preventDefault();
+                               setDoc(doc(db, `organizations/${orgId}/notifications`, n.id), { read: true }, { merge: true }).catch(() => {});
+                               setShowNotifications(false);
+                               openProposalById(n.link);
+                             }
+                           }}
+                           className="p-4 border-b border-slate-50 last:border-0 hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700/50 transition-colors cursor-pointer"
+                         >
+                           <p className="text-xs text-slate-900 dark:text-slate-100 font-medium mb-1 break-words">{n.message}</p>
+                           <div className="flex items-center justify-between gap-2">
+                             <span className="text-[9px] text-slate-400 dark:text-slate-400">{new Date(n.timestamp).toLocaleString()}</span>
+                             {n.link && <span className="text-[8px] font-black uppercase tracking-widest text-indigo-600">Open →</span>}
+                           </div>
                          </div>
                        )) : (
                          <div className="p-8 text-center text-slate-400 text-xs italic">No new notifications</div>
@@ -2464,6 +2516,7 @@ CORE PROGRAMS:
             // Add a notification
             const notifPath = `organizations/${orgId}/notifications`;
             addDoc(collection(db, notifPath), {
+              type: 'manual_save',
               message: `📄 Imported from Drive: "${fileName}"`,
               timestamp: new Date().toISOString(),
               userId: user?.uid,
@@ -4402,6 +4455,8 @@ function ProposalEditor({
   const [versions, setVersions] = useState<any[]>([]);
   const [focusMode, setFocusMode] = useState(false);
   const [comments, setComments] = useState<any[]>([]);
+  const [showResolvedComments, setShowResolvedComments] = useState(false);
+  const [teamMembers, setTeamMembers] = useState<Array<{ uid: string; email: string }>>([]);
   const [newComment, setNewComment] = useState('');
   const [presence, setPresence] = useState<any[]>([]);
   const [isEditingSection, setIsEditingSection] = useState(false);
@@ -4610,6 +4665,17 @@ The East Coast ADR Network (ECADRN) possesses the necessary logistical, programm
     }, (err) => handleFirestoreError(err, OperationType.LIST, `${propPath}/versions`));
 
     // Comments
+    // Real teammates for section assignment (was a hardcoded two-name list)
+    getDocs(collection(db, `organizations/${orgId}/members`))
+      .then(snap => {
+        const members = snap.docs
+          .map((d: any) => ({ uid: d.id, email: String(d.data()?.email || '') }))
+          .filter((m: any) => m.email)
+          .sort((a: any, b: any) => a.email.localeCompare(b.email));
+        setTeamMembers(members);
+      })
+      .catch(() => { /* directory is optional */ });
+
     const unsubComments = onSnapshot(query(collection(db, propPath, 'comments'), orderBy('timestamp', 'asc')), (snap) => {
       setComments(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     }, (err) => handleFirestoreError(err, OperationType.LIST, `${propPath}/comments`));
@@ -4719,6 +4785,14 @@ The East Coast ADR Network (ECADRN) possesses the necessary logistical, programm
           await updateDoc(gRef, { pipelineStage: stage, updatedAt: now, ...gStamp }).catch(() => {});
         }
       }
+      // Let the team know when a proposal moves to a stage that matters
+      if (next === 'submitted' || next === 'awarded') {
+        notifyProposalTeam({
+          type: 'proposal',
+          message: `${auth.currentUser?.email?.split('@')[0] || 'A teammate'} moved "${proposal.title}" to ${next === 'submitted' ? 'Submitted' : 'Awarded'}.`,
+        });
+      }
+
       // Submitted or awarded proposals belong in the funder's history too
       if (next === 'submitted' || next === 'awarded') {
         logFunderProposalEvent({
@@ -4800,51 +4874,111 @@ The East Coast ADR Network (ECADRN) possesses the necessary logistical, programm
     newSections[sectionIdx].assignedTo = user;
     setSections(newSections);
     
-    const notifPath = `organizations/${orgId}/notifications`;
-    await addDoc(collection(db, notifPath), {
-      userId: auth.currentUser?.uid || '',
-      type: 'assignment',
-      message: `You've been assigned to section: ${sections[sectionIdx].title} in ${proposal.title}`,
-      link: proposal.id,
-      read: false,
-      timestamp: new Date().toISOString()
-    }).catch(err => handleFirestoreError(err, OperationType.WRITE, notifPath));
+    // Notify the teammate who was actually assigned (the old code notified the
+    // assigner themselves, which nobody ever saw).
+    const assignee = String(user || '').toLowerCase();
+    if (assignee.includes('@')) {
+      const uids = await resolveMemberUids(orgId);
+      const uid = uids[assignee];
+      const me = auth.currentUser;
+      if (uid && uid !== me?.uid) {
+        await addDoc(collection(db, `organizations/${orgId}/notifications`), {
+          userId: uid,
+          fromUser: me?.uid || '',
+          fromEmail: me?.email || '',
+          type: 'assignment',
+          message: `${me?.email?.split('@')[0] || 'A teammate'} assigned you "${sections[sectionIdx].title}" in "${proposal.title}".`,
+          link: proposal.id,
+          read: false,
+          timestamp: new Date().toISOString(),
+        }).catch(() => { /* never block the assignment on a notification */ });
+      }
+    }
     
     setShowAssignmentModal(false);
     setPendingAssignment(null);
   };
 
+  // Notify the people who care about this proposal: whoever wrote it, whoever
+  // it's shared with, and whoever has a section assigned to them.
+  const notifyProposalTeam = async (opts: { message: string; type: 'comment' | 'proposal' | 'assignment' }) => {
+    const me = auth.currentUser;
+    if (!me?.uid) return;
+    try {
+      const emails = new Set<string>();
+      const push = (v: any) => {
+        const e = typeof v === 'string' ? v : v?.email;
+        if (e && typeof e === 'string' && e.includes('@')) emails.add(e.toLowerCase());
+      };
+      push(proposal.createdBy);
+      (proposal.collaborators || []).forEach(push);
+      (sections || []).forEach((sec: any) => push(sec.assignedTo));
+      if (me.email) emails.delete(me.email.toLowerCase());
+      if (!emails.size) return;
+      const uids = await resolveMemberUids(orgId);
+      const sent = new Set<string>();
+      for (const email of emails) {
+        const uid = uids[email];
+        if (!uid || uid === me.uid || sent.has(uid)) continue;
+        sent.add(uid);
+        await addDoc(collection(db, `organizations/${orgId}/notifications`), {
+          userId: uid,
+          fromUser: me.uid,
+          fromEmail: me.email || '',
+          type: opts.type,
+          message: opts.message.slice(0, 900),
+          link: proposal.id,
+          read: false,
+          timestamp: new Date().toISOString(),
+        }).catch(() => { /* a notification must never block the work */ });
+      }
+    } catch { /* best-effort */ }
+  };
+
   const addComment = async () => {
     if (!newComment.trim()) return;
+    const text = newComment.trim();
     try {
       const propPath = `organizations/${orgId}/proposals/${proposal.id}`;
       await addDoc(collection(db, propPath, 'comments'), {
-        text: newComment,
+        text,
         author: auth.currentUser?.email || '',
+        userId: auth.currentUser?.uid || '',
         sectionIndex: activeSectionIdx,
         timestamp: new Date().toISOString(),
         resolved: false
       });
-      
-      // Trigger Notification for other collaborators
-      const collaborators = proposal.collaborators || [];
-      for (const email of collaborators) {
-        if (email !== auth.currentUser?.email) {
-          // In a real app we'd look up the UID by email. Here we'll stick to a simple org-wide alert for demo.
-          await addDoc(collection(db, `organizations/${orgId}/notifications`), {
-            userId: auth.currentUser?.uid || '',
-            type: 'comment',
-            message: `New comment on ${proposal.title}: "${newComment.slice(0, 30)}..."`,
-            link: proposal.id,
-            read: false,
-            timestamp: new Date().toISOString()
-          });
-        }
-      }
-      
+
+      const sectionTitle = sections[activeSectionIdx]?.title || 'the proposal';
+      await notifyProposalTeam({
+        type: 'comment',
+        message: `${auth.currentUser?.email?.split('@')[0] || 'A teammate'} commented on ${sectionTitle} in "${proposal.title}": "${text.slice(0, 120)}"`,
+      });
+
       setNewComment('');
     } catch (e) {
-      console.error(e);
+      showToast('Could not post that comment. Please try again.', 'error');
+    }
+  };
+
+  // Resolving is what clears the "unresolved comments" badge on a section.
+  const setCommentResolved = async (comment: any, resolved: boolean) => {
+    try {
+      await updateDoc(doc(db, `organizations/${orgId}/proposals/${proposal.id}/comments`, comment.id), {
+        resolved,
+        resolvedBy: resolved ? (auth.currentUser?.email || '') : '',
+        resolvedAt: resolved ? new Date().toISOString() : '',
+      });
+    } catch (e: any) {
+      showToast('Could not update that comment: ' + (e?.message || 'permission denied'), 'error');
+    }
+  };
+
+  const deleteComment = async (comment: any) => {
+    try {
+      await deleteDoc(doc(db, `organizations/${orgId}/proposals/${proposal.id}/comments`, comment.id));
+    } catch (e: any) {
+      showToast('Could not delete that comment: ' + (e?.message || 'permission denied'), 'error');
     }
   };
 
@@ -5815,7 +5949,11 @@ The East Coast ADR Network (ECADRN) possesses the necessary logistical, programm
                           }}
                         >
                           <option value="">Unassigned</option>
-                          <option value="Bradley G.">Bradley G.</option>
+                          {teamMembers
+                            .filter((m: any) => m.email !== auth.currentUser?.email)
+                            .map((m: any) => (
+                              <option key={m.uid} value={m.email}>{m.email.split('@')[0]}</option>
+                            ))}
                           <option value="Nexus AI">Nexus AI Advisor</option>
                         </select>
                       </div>
@@ -6276,7 +6414,7 @@ The East Coast ADR Network (ECADRN) possesses the necessary logistical, programm
             {showComments && (
               <motion.div 
                 initial={{ x: 400 }} animate={{ x: 0 }} exit={{ x: 400 }}
-                className="absolute inset-y-0 right-0 w-96 bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-700 shadow-2xl z-30 flex flex-col"
+                className="absolute inset-y-0 right-0 w-full max-w-96 bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-700 shadow-2xl z-30 flex flex-col"
               >
                 <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center bg-slate-50 dark:bg-slate-800">
                   <div className="flex items-center gap-2">
@@ -6286,12 +6424,26 @@ The East Coast ADR Network (ECADRN) possesses the necessary logistical, programm
                       <span className="text-[9px] text-slate-400 font-bold block">Section-specific team syncing</span>
                     </div>
                   </div>
-                  <button onClick={() => setShowComments(false)} aria-label="Close comments" className="p-1 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-200 transition-all"><X size={15} /></button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={() => setShowResolvedComments(v => !v)}
+                      aria-pressed={showResolvedComments}
+                      className={`text-[8px] font-black uppercase tracking-widest px-2 py-1 rounded-lg transition-colors ${
+                        showResolvedComments
+                          ? 'bg-emerald-100 text-emerald-700'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
+                      }`}
+                      title="Show comments that have been resolved"
+                    >
+                      Resolved {comments.filter(c => c.resolved).length > 0 ? `(${comments.filter(c => c.resolved).length})` : ''}
+                    </button>
+                    <button onClick={() => setShowComments(false)} aria-label="Close comments" className="p-1 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-200 transition-all"><X size={15} /></button>
+                  </div>
                 </div>
                 
                 <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-slate-50 dark:bg-slate-800/50 flex flex-col">
-                  {comments.filter(c => c.sectionIndex === activeSectionIdx).length > 0 ? (
-                    comments.filter(c => c.sectionIndex === activeSectionIdx).map((c) => {
+                  {comments.filter(c => c.sectionIndex === activeSectionIdx && (showResolvedComments || !c.resolved)).length > 0 ? (
+                    comments.filter(c => c.sectionIndex === activeSectionIdx && (showResolvedComments || !c.resolved)).map((c) => {
                       const isMe = auth.currentUser && c.author.toLowerCase() === auth.currentUser.email?.toLowerCase();
                       const authorInitials = c.author ? c.author.split('@')[0].substring(0, 2).toUpperCase() : '??';
                       
@@ -6302,18 +6454,49 @@ The East Coast ADR Network (ECADRN) possesses the necessary logistical, programm
                               {authorInitials}
                             </div>
                           )}
-                          <div className={`p-3 rounded-2xl text-xs space-y-1 ${
-                            isMe 
-                              ? 'bg-indigo-600 text-white rounded-tr-none shadow-md' 
-                              : 'bg-white text-slate-700 border border-slate-200 dark:border-slate-700 rounded-tl-none shadow-sm'
+                          <div className={`p-3 rounded-2xl text-xs space-y-1 min-w-0 ${
+                            c.resolved
+                              ? 'bg-emerald-50 dark:bg-emerald-900/20 text-slate-600 dark:text-slate-300 border border-emerald-200 dark:border-emerald-800/60 rounded-tr-none'
+                              : isMe
+                                ? 'bg-indigo-600 text-white rounded-tr-none shadow-md'
+                                : 'bg-white text-slate-700 border border-slate-200 dark:border-slate-700 rounded-tl-none shadow-sm'
                           }`}>
                             <div className="flex justify-between items-center gap-4">
-                              <span className={`text-[9px] font-black uppercase tracking-tighter ${isMe ? 'text-indigo-200' : 'text-slate-400'}`}>
+                              <span className={`text-[9px] font-black uppercase tracking-tighter ${c.resolved ? 'text-emerald-700' : isMe ? 'text-indigo-200' : 'text-slate-400'}`}>
                                 {isMe ? 'You' : c.author.split('@')[0]}
                               </span>
                               <span className="text-[8px] opacity-75">{new Date(c.timestamp).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</span>
                             </div>
-                            <p className="leading-relaxed break-words">{c.text}</p>
+                            <p className={`leading-relaxed break-words ${c.resolved ? 'line-through decoration-emerald-400/70' : ''}`}>{c.text}</p>
+                            <div className="flex items-center gap-2 pt-1">
+                              <button
+                                onClick={() => setCommentResolved(c, !c.resolved)}
+                                className={`text-[8px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded transition-colors ${
+                                  c.resolved
+                                    ? 'bg-white/70 text-emerald-700 hover:bg-white'
+                                    : isMe
+                                      ? 'bg-white/20 text-white hover:bg-white/30'
+                                      : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                }`}
+                                title={c.resolved ? 'Reopen this comment' : 'Mark this comment resolved'}
+                              >
+                                {c.resolved ? 'Reopen' : 'Resolve'}
+                              </button>
+                              {c.resolved && c.resolvedBy && (
+                                <span className="text-[8px] text-emerald-700/80 font-bold truncate max-w-[100px]">by {String(c.resolvedBy).split('@')[0]}</span>
+                              )}
+                              {isMe && (
+                                <button
+                                  onClick={() => deleteComment(c)}
+                                  className={`text-[8px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded transition-colors ${
+                                    c.resolved ? 'bg-white/70 text-slate-500 hover:bg-white' : isMe ? 'bg-white/20 text-white hover:bg-white/30' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                                  }`}
+                                  title="Delete your comment"
+                                >
+                                  Delete
+                                </button>
+                              )}
+                            </div>
                           </div>
                         </div>
                       );
@@ -6357,7 +6540,7 @@ The East Coast ADR Network (ECADRN) possesses the necessary logistical, programm
                 initial={{ x: 300 }}
                 animate={{ x: 0 }}
                 exit={{ x: 300 }}
-                className="absolute inset-y-0 right-0 w-96 bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-700 shadow-2xl z-20 overflow-y-auto"
+                className="absolute inset-y-0 right-0 w-full max-w-96 bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-700 shadow-2xl z-20 overflow-y-auto"
               >
                 <div className="p-6">
                   <div className="flex justify-between items-center mb-6">
@@ -6739,7 +6922,13 @@ The East Coast ADR Network (ECADRN) possesses the necessary logistical, programm
                   <UserPlus className="text-indigo-600" size={32} />
                 </div>
                 <h3 className="text-xl font-bold text-slate-900 mb-2">Assign Section</h3>
-                <p className="text-sm text-slate-500 mb-8 font-medium">Assigning <span className="font-bold text-indigo-600">{sections[pendingAssignment?.sectionIdx || 0].title}</span> to <span className="font-bold text-indigo-600">{pendingAssignment?.user}</span> will notify them immediately.</p>
+                <p className="text-sm text-slate-500 mb-8 font-medium">
+                  Assigning <span className="font-bold text-indigo-600">{sections[pendingAssignment?.sectionIdx || 0].title}</span> to{' '}
+                  <span className="font-bold text-indigo-600">{String(pendingAssignment?.user || '').split('@')[0]}</span>{' '}
+                  {String(pendingAssignment?.user || '').includes('@')
+                    ? 'will notify them immediately.'
+                    : 'records them as the owner of this section.'}
+                </p>
                 <div className="flex gap-3">
                   <button 
                     onClick={() => { setShowAssignmentModal(false); setPendingAssignment(null); }}

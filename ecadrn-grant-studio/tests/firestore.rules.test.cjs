@@ -235,9 +235,15 @@ describe('notifications are scoped to the requesting user', () => {
       where('userId', '==', 'bob-uid')))));
   it('a user cannot get another user notification by id', () =>
     assertFails(getDoc(doc(fsx(ALICE), 'organizations/ecadrn-shared/notifications/n-bob'))));
-  it('cannot create a notification for another user', () =>
+  it('cannot create a notification for another user without stamping the sender', () =>
     assertFails(addDoc(collection(fsx(ALICE), 'organizations/ecadrn-shared/notifications'),
       { ...validNotification, userId: 'bob-uid' })));
+  it('can notify a teammate when the notification carries the sender uid (team alerts)', () =>
+    assertSucceeds(addDoc(collection(fsx(ALICE), 'organizations/ecadrn-shared/notifications'),
+      { ...validNotification, userId: 'bob-uid', fromUser: 'alice-uid', type: 'comment' })));
+  it('cannot forge the sender of a notification to another user', () =>
+    assertFails(addDoc(collection(fsx(ALICE), 'organizations/ecadrn-shared/notifications'),
+      { ...validNotification, userId: 'bob-uid', fromUser: 'carol-uid' })));
   it('can mark their own notification read, but nothing else', () => {
     const ref = doc(fsx(ALICE), 'organizations/ecadrn-shared/notifications/n-alice');
     return assertSucceeds(updateDoc(ref, { read: true }))
@@ -258,8 +264,14 @@ describe('googleConnections are per-user', () => {
     assertFails(setDoc(doc(fsx(BOB), 'organizations/alice-uid/googleConnections/alice-uid'), conn)));
 });
 
-describe('proposal comments are editable only by their author', () => {
+describe('proposal comments: author-stamped, team-resolvable', () => {
   const propPath = 'organizations/ecadrn-shared/proposals/p-1';
+  const validComment = {
+    text: 'Looks good', author: 'alice@ecadrn.org', userId: 'alice-uid',
+    sectionIndex: 0, resolved: false, timestamp: '2026-09-28T00:00:00Z',
+  };
+  const createComment = (user = ALICE, data = validComment) =>
+    addDoc(collection(fsx(user), `${propPath}/comments`), data);
   beforeEach(async () => {
     await testEnv.withSecurityRulesDisabled(async (adminCtx) => {
       const db = adminCtx.firestore();
@@ -268,13 +280,25 @@ describe('proposal comments are editable only by their author', () => {
       });
     });
   });
-  it('alice creates a comment', () =>
-    assertSucceeds(addDoc(collection(fsx(ALICE), `${propPath}/comments`),
-      { text: 'Looks good', userId: 'alice-uid' })));
-  it('bob cannot update alice comment', async () => {
-    const snap = await addDoc(collection(fsx(ALICE), `${propPath}/comments`),
-      { text: 'From Alice', userId: 'alice-uid' });
+  it('a member can create a comment stamped with their own uid', () =>
+    assertSucceeds(createComment()));
+  it('a comment must carry the author uid', () =>
+    assertFails(createComment(ALICE, { ...validComment, userId: 'bob-uid' })));
+  it('a teammate cannot rewrite someone else comment text', async () => {
+    const snap = await createComment();
     return assertFails(updateDoc(doc(fsx(BOB), snap.path), { text: 'Tampered' }));
+  });
+  it('any teammate can resolve a comment and reopen it', async () => {
+    const snap = await createComment();
+    await assertSucceeds(updateDoc(doc(fsx(BOB), snap.path), {
+      resolved: true, resolvedBy: 'bob@ecadrn.org', resolvedAt: '2026-09-29T00:00:00Z',
+    }));
+    return assertSucceeds(updateDoc(doc(fsx(BOB), snap.path), { resolved: false }));
+  });
+  it('only the author can delete their comment', async () => {
+    const snap = await createComment();
+    await assertFails(deleteDoc(doc(fsx(BOB), snap.path)));
+    return assertSucceeds(deleteDoc(doc(fsx(ALICE), snap.path)));
   });
 });
 

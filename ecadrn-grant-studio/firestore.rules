@@ -112,7 +112,8 @@ service cloud.firestore {
 
     function isValidNotification(data) {
       return data.keys().hasAll(['userId', 'type', 'message', 'read', 'timestamp']) &&
-             data.userId == request.auth.uid &&
+             data.userId is string && data.userId.size() <= 128 &&
+             (data.userId == request.auth.uid || data.get('fromUser', '') == request.auth.uid) &&
              (data.type == 'comment' || data.type == 'assignment' || data.type == 'mention' ||
               data.type == 'autopilot_submission' || data.type == 'deadline_reminder' ||
               data.type == 'error' || data.type == 'manual_save' || data.type == 'grant' ||
@@ -277,11 +278,21 @@ service cloud.firestore {
         match /comments/{commentId} {
           allow list:   if isOrgMember(orgId);
           allow get:    if isOrgMember(orgId) && isValidId(commentId);
-          allow create: if isOrgMember(orgId) && isValidId(commentId);
+          allow create: if isOrgMember(orgId) && isValidId(commentId) &&
+                           incoming().text is string && incoming().text.size() > 0 &&
+                           incoming().text.size() <= 4000 &&
+                           incoming().author is string && incoming().author.size() <= 200 &&
+                           incoming().userId == request.auth.uid &&
+                           incoming().resolved == false &&
+                           incoming().timestamp is string;
+          // Anyone on the team can resolve or reopen a comment thread item;
+          // nothing else about a comment can be rewritten.
           allow update: if isOrgMember(orgId) && isValidId(commentId) &&
-                           resource.data.userId == request.auth.uid;
+                           incoming().diff(existing()).affectedKeys()
+                             .hasOnly(['resolved', 'resolvedBy', 'resolvedAt']);
           allow delete: if isOrgMember(orgId) && isValidId(commentId) &&
-                           resource.data.userId == request.auth.uid;
+                           (resource.data.get('userId', '') == request.auth.uid ||
+                            resource.data.get('author', '') == request.auth.token.email);
         }
 
         // Presence — each user writes only their own slot
@@ -299,6 +310,21 @@ service cloud.firestore {
           allow update: if false; // versions are immutable
           allow delete: if false;
         }
+      }
+
+      // ── Team directory — each member maintains their own row, the team reads
+      // it. This is what lets a comment or status change notify a teammate:
+      // notifications are stored per uid, so emails must resolve to uids.
+      match /members/{memberId} {
+        allow list:   if isOrgMember(orgId);
+        allow get:    if isOrgMember(orgId) && isValidId(memberId);
+        allow create, update: if isOrgMember(orgId) && isOwner(memberId) && isValidId(memberId) &&
+                                 incoming().keys().hasAll(['email', 'uid', 'lastSeen']) &&
+                                 incoming().email is string &&
+                                 incoming().email.matches('.*@ecadrn\\.org') &&
+                                 incoming().uid == request.auth.uid &&
+                                 incoming().lastSeen is string;
+        allow delete: if false;
       }
 
       // ── Notifications — scoped to requesting user's UID ───────────────────
