@@ -14596,7 +14596,7 @@ function Walkthrough({
   return (
     <div
       className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[100] w-[min(56rem,calc(100vw-2rem))] bg-slate-900 border border-slate-800 shadow-[0_30px_80px_rgba(0,0,0,0.6)] rounded-3xl p-6 md:p-8 text-left text-white flex flex-col max-h-[70vh] overflow-y-auto"
-      role="dialog"
+      role="dialog" aria-modal="true"
       aria-label="App tour"
     >
         <div className="flex justify-between items-center mb-5">
