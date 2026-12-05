@@ -381,7 +381,7 @@ interface GrantsGovOpp {
   openDate: string; closeDate: string; oppStatus: string; cfda: string; url: string;
 }
 
-async function fetchGrantsGov(keywords: string[], perKeyword = 15): Promise<GrantsGovOpp[]> {
+async function fetchGrantsGov(keywords: string[], perKeyword = 15, offset = 0): Promise<GrantsGovOpp[]> {
   const today = new Date();
   const clean = keywords.filter(Boolean);
   // Parallel per-keyword fetches — serial fetching meant 5x15s worst case
@@ -398,7 +398,9 @@ async function fetchGrantsGov(keywords: string[], perKeyword = 15): Promise<Gran
         // it scoped discovery to the wrong eligibility class.)
         eligibilities: '12',
         rows: perKeyword,
-        startRecordNum: 0,
+        // Paging: each "find more" round asks for the NEXT slice of results
+        // instead of re-reading the same first page.
+        startRecordNum: offset,
       }),
       signal: AbortSignal.timeout(15000),
     });
@@ -522,8 +524,10 @@ const ADR_NTEE_PREFIXES = ['I', 'O', 'W', 'B']; // legal/crime, youth, public/so
 async function fetchPeerNonprofits(
   keywords: string[],
   state: string,
-  limit = 30
-): Promise<PeerNonprofit[]> {
+  limit = 30,
+  page = 0,
+  excludeEins: Set<string> = new Set()
+): Promise<{ peers: PeerNonprofit[]; hasMore: boolean }> {
   const STOP = new Set(['and', 'of', 'the', 'for', 'in', 'a', 'an', 'to', 'or', 'nonprofit', 'inc']);
   const kws = (keywords.length ? keywords : [
     'mediation', 'arbitration', 'dispute resolution', 'conflict resolution',
@@ -535,7 +539,8 @@ async function fetchPeerNonprofits(
 
   const settled = await Promise.allSettled(kws.map(async (kw) => {
     const res = await fetch(
-      `https://projects.propublica.org/nonprofits/api/v2/search.json?q=${encodeURIComponent(kw)}`,
+      // ProPublica pages 25 at a time (0-indexed). "Find more" walks the pages.
+      `https://projects.propublica.org/nonprofits/api/v2/search.json?q=${encodeURIComponent(kw)}&page=${page}`,
       { signal: AbortSignal.timeout(12000) }
     );
     if (!res.ok) return [] as any[];
@@ -551,6 +556,7 @@ async function fetchPeerNonprofits(
       const name = String(o?.name || '').trim();
       const ein = String(o?.ein || '');
       if (!ein || !name) continue;
+      if (excludeEins.has(ein)) continue;                      // already shown
       if (String(o.subseccd || '') !== '3') continue;          // 501(c)(3) only
       if (/early career adr network/i.test(name)) continue;     // not us
       if (stateWanted && String(o.state || '').toUpperCase() !== stateWanted) continue;
@@ -589,11 +595,15 @@ async function fetchPeerNonprofits(
     } as PeerNonprofit;
   }));
 
-  return detailed
+  const peers = detailed
     .filter((d): d is PromiseFulfilledResult<PeerNonprofit> => d.status === 'fulfilled')
     .map(d => d.value)
     .sort((a, b) => b.latestRevenue - a.latestRevenue)
     .slice(0, limit);
+
+  // hasMore: this page produced raw candidates, so the next page may too.
+  const rawCandidates = [...seen.values()].length;
+  return { peers, hasMore: rawCandidates > 0 };
 }
 
 // ── IRS foundation discovery (ProPublica search, free, no key) ───────────────
@@ -604,7 +614,12 @@ interface IRSFoundation {
   foundationCode: string; isPrivateFoundation: boolean; nteeIsEducation: boolean;
 }
 
-async function fetchIRSFoundations(keywords: string[], institutionType: 'foundation' | 'education' = 'foundation'): Promise<IRSFoundation[]> {
+async function fetchIRSFoundations(
+  keywords: string[],
+  institutionType: 'foundation' | 'education' = 'foundation',
+  page = 0,
+  excludeEins: Set<string> = new Set()
+): Promise<IRSFoundation[]> {
   const seen = new Map<string, any>();
   const STOP = new Set(['and', 'of', 'the', 'for', 'in', 'a', 'an', 'to', 'or']);
   const isEdu = institutionType === 'education';
@@ -624,7 +639,7 @@ async function fetchIRSFoundations(keywords: string[], institutionType: 'foundat
   });
   const settledQueries = await Promise.allSettled(queryJobs.map(async ({ words, q }) => {
     const res = await fetch(
-      `https://projects.propublica.org/nonprofits/api/v2/search.json?q=${encodeURIComponent(q)}`,
+      `https://projects.propublica.org/nonprofits/api/v2/search.json?q=${encodeURIComponent(q)}&page=${page}`,
       { signal: AbortSignal.timeout(12000) }
     );
     if (!res.ok) return [] as any[];
@@ -633,6 +648,7 @@ async function fetchIRSFoundations(keywords: string[], institutionType: 'foundat
     for (const o of (d?.organizations || [])) {
       const name = String(o?.name || '');
       if (!o?.ein || !name) continue;
+      if (excludeEins.has(String(o.ein))) continue;             // already tracked
       if (o.subseccd && String(o.subseccd) !== '3') continue; // 501(c)(3) only
       const lname = name.toLowerCase();
       if (!words.every(w => lname.includes(w))) continue;
@@ -1713,6 +1729,11 @@ If searchMode is 'funders', prioritize organizations with a known history of fun
 If searchMode is 'schools', prioritize universities, law schools and educational programs that sponsor ADR work.
 If searchMode is 'partnerships', prioritize organizations open to program collaboration and in-kind support.
 
+CONTINUATION (round ${Number(data.round) || 1}): the list below was ALREADY returned in earlier rounds and is already on the user's screen.
+${Array.isArray(data.excludeNames) && data.excludeNames.length
+  ? `DO NOT repeat any of these ${data.excludeNames.length} organizations:\n${data.excludeNames.slice(0, 60).map((n: any) => `- ${String(n)}`).join('\n')}\n\nFind DIFFERENT organizations. Deliberately change your angle from the obvious answers: try other states, smaller or regional groups, different funder types, or adjacent fields (e.g. legal aid, civic tech, youth development, tribal justice). If you cannot find genuinely new organizations, return an EMPTY array — an honest empty list is better than repeats.`
+  : 'This is the first round — return the strongest matches.'}
+
 ⚠️ STRICT ANTI-HALLUCINATION RULES:
 1. ONLY include organizations you are confident actually exist. Never invent a name, URL, or program.
 2. If web search is unavailable, include only well-known organizations you are certain of and set "verified": false.
@@ -2615,9 +2636,15 @@ export default {
         const fkws: string[] = Array.isArray(body.keywords)
           ? body.keywords.map((k: any) => String(k || '').trim()).filter(Boolean)
           : defaultKws;
-        irsFoundations = await fetchIRSFoundations(fkws.slice(0, 6), institutionType);
+        const fPage = Math.max(0, Math.min(20, Math.floor(Number(body.page) || 0)));
+        const fExclude = new Set<string>(
+          (Array.isArray(body.excludeEins) ? body.excludeEins : [])
+            .map((e: any) => String(e || '').replace(/[^0-9]/g, '')).filter(Boolean)
+        );
+        irsFoundations = await fetchIRSFoundations(fkws.slice(0, 6), institutionType, fPage, fExclude);
+        body.nextPage = fPage + 1;
         if (irsFoundations.length === 0) {
-          return json({ foundations: [], message: institutionType === 'education'
+          return json({ foundations: [], nextPage: fPage + 1, message: institutionType === 'education'
             ? 'No IRS-registered educational institutions matched those keywords. Try broader terms.'
             : 'No IRS-registered foundations matched those keywords. Try broader terms.' }, 200);
         }
@@ -2628,13 +2655,32 @@ export default {
       // Live federal grants: fetch REAL Grants.gov data before building the prompt.
       // The AI only scores/annotates what's here — it can never invent a grant.
       let grantsGovData: GrantsGovOpp[] = [];
+      let grantsNextOffset = 0;
       if (action === 'search-grants-gov') {
         const kws: string[] = Array.isArray(body.keywords)
           ? body.keywords.map((k: any) => String(k || '').trim()).filter(Boolean)
           : ['mediation', 'dispute resolution', 'conflict resolution', 'access to justice'];
-        grantsGovData = await fetchGrantsGov(kws.slice(0, 5));
+        // Continuation: the client passes the offset of the next slice plus the
+        // opportunity numbers it already holds, so "Find more" returns NEW
+        // opportunities rather than the same first page.
+        const offset = Math.max(0, Math.min(900, Math.floor(Number(body.offset) || 0)));
+        const excludeNums = new Set(
+          (Array.isArray(body.excludeNumbers) ? body.excludeNumbers : [])
+            .map((n: any) => String(n || '').trim()).filter(Boolean)
+        );
+        grantsGovData = await fetchGrantsGov(kws.slice(0, 5), 15, offset);
+        if (excludeNums.size > 0) {
+          grantsGovData = grantsGovData.filter((g) => !excludeNums.has(g.number));
+        }
+        grantsNextOffset = offset + 15;
         if (grantsGovData.length === 0) {
-          return json({ grants: [], message: 'No currently-open federal grants matched those keywords. Try broader terms.' }, 200);
+          return json({
+            grants: [],
+            nextOffset: grantsNextOffset,
+            message: offset > 0
+              ? 'No new federal grants beyond what you already track. That is the end of this result set for these keywords.'
+              : 'No currently-open federal grants matched those keywords. Try broader terms.',
+          }, 200);
         }
         body.realGrants = grantsGovData;
       }
@@ -2645,8 +2691,15 @@ export default {
           ? body.keywords.map((k: any) => String(k || '').trim()).filter(Boolean)
           : [];
         const st = typeof body.state === 'string' ? body.state : '';
-        const peers = await fetchPeerNonprofits(kws, st);
-        return json({ peers, count: peers.length }, 200);
+        // Continuation: page 0 is the first batch; "Find more" asks for the next
+        // page and passes the EINs already on screen so nothing repeats.
+        const page = Math.max(0, Math.min(20, Math.floor(Number(body.page) || 0)));
+        const excludeEins = new Set<string>(
+          (Array.isArray(body.excludeEins) ? body.excludeEins : [])
+            .map((e: any) => String(e || '').replace(/[^0-9]/g, '')).filter(Boolean)
+        );
+        const { peers, hasMore } = await fetchPeerNonprofits(kws, st, 30, page, excludeEins);
+        return json({ peers, count: peers.length, page, hasMore }, 200);
       }
 
       // Source verification: fetch REAL evidence first — the AI only judges
@@ -2916,7 +2969,7 @@ export default {
             };
           })
           .sort((a, b) => b.alignmentScore - a.alignmentScore);
-        parsed = { grants: merged };
+        parsed = { grants: merged, nextOffset: grantsNextOffset };
       }
 
       // Merge AI annotations onto the REAL IRS foundation records (by EIN)
@@ -2940,7 +2993,7 @@ export default {
             };
           })
           .sort((a, b) => b.fitScore - a.fitScore);
-        parsed = { foundations: merged };
+        parsed = { foundations: merged, nextPage: Number(body.nextPage) || 1 };
       }
 
       // Validate the response structure (after alias normalization)

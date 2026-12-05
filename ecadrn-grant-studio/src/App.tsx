@@ -207,19 +207,19 @@ const WALKTHROUGH_STEPS = [
   {
     title: "Grant Matcher + Autopilot",
     tab: 'grants',
-    content: "Run Discovery for AI-surfaced opportunities, or Federal (Grants.gov) to pull real, currently-open federal grants live from the Grants.gov database — agencies, deadlines, and amounts are real; the AI only scores alignment. Saved searches have a ↻ Re-run button that refreshes both AI and live federal results. Unverified results carry a warning badge — toggle 'Hide Unverified' to filter them out. Autopilot can discover, draft, and submit automatically.",
+    content: "Run Discovery for AI-surfaced opportunities, or Federal (Grants.gov) to pull real, currently-open federal grants live from the Grants.gov database — agencies, deadlines, and amounts are real; the AI only scores alignment. Saved searches have a ↻ Re-run button that refreshes both AI and live federal results. Unverified results carry a warning badge — toggle 'Hide Unverified' to filter them out. When a search runs dry, 'More grants' and 'More federal' pull the NEXT set: discovery excludes everything already in your tracker, and the federal button pages deeper into Grants.gov. Autopilot can discover, draft, and submit automatically.",
     highlight: "grants-view"
   },
   {
     title: "Funder Intelligence + Web Search",
     tab: 'funders',
-    content: "Add any funder by website URL for deep AI research — their site, IRS 990 filings, past grantee records, strategic shifts, and deadlines. Every report includes VERIFIED IRS 990 financials pulled live from ProPublica. Use 'Find Funders (IRS)' for real-data discovery: choose Foundations (grantmaking private foundations) or Universities & Educators (research grants, clinics, fellowships, partnerships). Names, EINs, and financials are always verified — the AI only adds fit scores and next steps.",
+    content: "Add any funder by website URL for deep AI research — their site, IRS 990 filings, past grantee records, strategic shifts, and deadlines. Every report includes VERIFIED IRS 990 financials pulled live from ProPublica. Use 'Find Funders (IRS)' for real-data discovery: choose Foundations (grantmaking private foundations) or Universities & Educators (research grants, clinics, fellowships, partnerships). Names, EINs, and financials are always verified — the AI only adds fit scores and next steps. 'Find more' in that menu pages through the next slice of IRS records.",
     highlight: "funders-view"
   },
   {
     title: "ADR Network Finder",
     tab: 'network',
-    content: "Search the web to discover ADR organizations, university programs, law school clinics, community mediation centers, bar associations, and foundations across the US that have donated to or partnered with nonprofits like ECADRN. Results show funding type (direct grant, sponsorship, partnership), estimated funding ranges, contact info, and partnership potential. Save any result to your Funder Database or send it to Autopilot.",
+    content: "Search the web to discover ADR organizations, university programs, law school clinics, community mediation centers, bar associations, and foundations across the US that have donated to or partnered with nonprofits like ECADRN. Results show funding type (direct grant, sponsorship, partnership), estimated funding ranges, contact info, and partnership potential. 'Find more partners' asks for a different set — in IRS mode it pulls the next page of real 990 records. Save any result to your Funder Database or send it to Autopilot.",
     highlight: "network-view"
   },
   {
@@ -390,7 +390,9 @@ const knownGrantsForExclusion = (allGrants: any[]): string[] =>
   (allGrants || [])
     .map((g: any) => `${g.title || g.grantTitle || ''} — ${g.funderName || g.funder || ''}`.trim())
     .filter((line: string) => line.length > 3)
-    .slice(0, 40);
+    // Each "find more" round adds to the list, so the exclusion list has to grow
+    // with it. Capped at 150 (~10 KB of prompt) to stay inside request limits.
+    .slice(-150);
 
 // ── Toast notification system ────────────────────────────────────────────────
 let _toastId = 0;
@@ -7170,10 +7172,12 @@ function FundersView({ funders, organization, orgId, grants = [], proposals = []
   // IRS funder discovery — real registered orgs (foundations OR universities)
   // from ProPublica Nonprofit Explorer (free, no key). The AI only annotates
   // fit; facts are API-sourced.
-  const findIRSFoundations = async (institutionType: 'foundation' | 'education' = 'foundation') => {
+  const [irsPage, setIrsPage] = useState(0);
+  const findIRSFoundations = async (institutionType: 'foundation' | 'education' = 'foundation', more = false) => {
     setShowIrsMenu(false);
     setIsFindingFoundations(true);
     setIrsMode(institutionType);
+    const page = more ? irsPage + 1 : 0;
     try {
       const eduDefaults = ['dispute resolution', 'mediation', 'conflict resolution', 'peace studies', 'legal education'];
       const fndDefaults = ['mediation', 'dispute resolution', 'conflict resolution', 'peace and justice', 'access to justice', 'restorative justice'];
@@ -7182,10 +7186,19 @@ function FundersView({ funders, organization, orgId, grants = [], proposals = []
         : String(organization?.discoveryKeywords || '').split(',').map((s: string) => s.trim()).filter(Boolean);
       const keywords = (orgKw.length > 0 ? orgKw : institutionType === 'education' ? eduDefaults : fndDefaults).slice(0, 6);
 
-      const result: any = await callAI('discover-foundations', { orgProfile: organization, keywords, institutionType });
+      const result: any = await callAI('discover-foundations', {
+        orgProfile: organization,
+        keywords,
+        institutionType,
+        // Continuation: next page of IRS records, minus what is already tracked.
+        page,
+        excludeEins: more ? funders.map((f: any) => f?.ein).filter(Boolean) : [],
+      });
       const foundations = Array.isArray(result?.foundations) ? result.foundations : [];
       if (foundations.length === 0) {
-        showToast(`No IRS-registered ${institutionType === 'education' ? 'educational institutions' : 'foundations'} matched. Try different keywords.`, 'info');
+        showToast(more
+          ? 'No more IRS-registered organizations for these keywords — you have reached the end of the results.'
+          : `No IRS-registered ${institutionType === 'education' ? 'educational institutions' : 'foundations'} matched. Try different keywords.`, 'info');
         return;
       }
 
@@ -7232,8 +7245,9 @@ function FundersView({ funders, organization, orgId, grants = [], proposals = []
         existingNames.add(String(fnd.name).toLowerCase());
       }
       const label = institutionType === 'education' ? 'educational institution' : 'foundation';
+      setIrsPage(Number(result?.nextPage) || page + 1);
       showToast(saved > 0
-        ? `✓ Added ${saved} IRS-verified ${label}${saved === 1 ? '' : 's'} as prospects — run AI Research on any of them for full intelligence.`
+        ? `${more ? 'Added' : '✓ Added'} ${saved} IRS-verified ${label}${saved === 1 ? '' : 's'} as prospects — run AI Research on any of them for full intelligence.`
         : `All matching ${label}s are already in your funder list.`, saved > 0 ? 'success' : 'info');
     } catch (err: any) {
       showToast('Foundation search failed: ' + (err?.message || 'unknown error'), 'error');
@@ -7637,6 +7651,18 @@ function FundersView({ funders, organization, orgId, grants = [], proposals = []
                 </button>
                 {showIrsMenu && !isFindingFoundations && (
                   <div className="absolute right-0 mt-1.5 w-72 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-30 py-1.5 overflow-hidden">
+                    {irsPage > 0 && (
+                      <button
+                        onClick={() => findIRSFoundations(irsMode, true)}
+                        className="w-full text-left px-3.5 py-2.5 hover:bg-indigo-50 dark:hover:bg-slate-700/60 transition-colors flex items-center gap-2.5 cursor-pointer border-b border-slate-100 dark:border-slate-700/60"
+                      >
+                        <Plus size={15} className="text-indigo-600 shrink-0" />
+                        <span>
+                          <span className="block text-[13px] font-medium text-slate-800 dark:text-slate-100">Find more {irsMode === 'education' ? 'universities' : 'foundations'}</span>
+                          <span className="block text-[11px] text-slate-500 dark:text-slate-400">Next page of IRS records, skipping ones already in your list</span>
+                        </span>
+                      </button>
+                    )}
                     <button
                       onClick={() => findIRSFoundations('foundation')}
                       className="w-full text-left px-3.5 py-2.5 hover:bg-emerald-50 dark:hover:bg-slate-700/60 transition-colors flex items-start gap-2.5 cursor-pointer"
@@ -10947,7 +10973,8 @@ function GrantsView({
   // Live federal grants from the Grants.gov API — real data, zero hallucination risk.
   // The worker fetches open opportunities, the AI only scores alignment.
   const [isSearchingFederal, setIsSearchingFederal] = useState(false);
-  const runFederalGrantsSearch = async () => {
+  const [federalOffset, setFederalOffset] = useState(0);
+  const runFederalGrantsSearch = async (more = false) => {
     setIsSearchingFederal(true);
     try {
       const orgKeywords: string[] = Array.isArray(organization?.discoveryKeywords)
@@ -10955,10 +10982,15 @@ function GrantsView({
         : String(organization?.discoveryKeywords || '').split(',').map((s: string) => s.trim()).filter(Boolean);
       const keywords = (orgKeywords.length > 0 ? orgKeywords : ['mediation', 'dispute resolution', 'conflict resolution', 'access to justice']).slice(0, 5);
 
+      const offset = more ? federalOffset : 0;
       const result: any = await callAI('search-grants-gov', {
         orgProfile: organization,
         keywords,
-        count: 12
+        count: 12,
+        // Continuation: ask Grants.gov for the next slice and skip anything
+        // already in the tracker.
+        offset,
+        excludeNumbers: more ? grants.map((g: any) => g?.number).filter(Boolean) : [],
       });
 
       const grantsArr = Array.isArray(result?.grants) ? result.grants : [];
@@ -10970,7 +11002,11 @@ function GrantsView({
       const newGrants = grantsArr.filter((g: any) => g?.number && g?.title && !existingNumbers.has(g.number));
 
       if (newGrants.length === 0) {
-        showToast(grantsArr.length === 0 ? 'No open federal grants matched your keywords. Try broader terms.' : 'All matching federal grants are already in your tracker.', 'info');
+        showToast(
+          more
+            ? 'No more open federal grants for these keywords — you have reached the end of the results.'
+            : (grantsArr.length === 0 ? 'No open federal grants matched your keywords. Try broader terms.' : 'All matching federal grants are already in your tracker.'),
+          'info');
         return;
       }
 
@@ -11006,7 +11042,8 @@ function GrantsView({
           discoveredBy: user?.email || auth.currentUser?.email || ''
         }).catch(e => handleFirestoreError(e, OperationType.WRITE, grantsPath));
       }
-      showToast(`Found ${newGrants.length} live federal grant${newGrants.length === 1 ? '' : 's'} from Grants.gov (all verified).`, 'success');
+      setFederalOffset(Number(result?.nextOffset) || offset + 15);
+      showToast(`${more ? 'Added' : 'Found'} ${newGrants.length} live federal grant${newGrants.length === 1 ? '' : 's'} from Grants.gov (all verified).`, 'success');
     } catch (err: any) {
       showToast('Federal grants search failed: ' + (err?.message || 'unknown error'), 'error');
     } finally {
@@ -11014,7 +11051,7 @@ function GrantsView({
     }
   };
 
-  const runDiscovery = async () => {
+  const runDiscovery = async (more = false) => {
     setIsDiscovering(true);
     try {
       // Pull search parameters from the org profile dynamically
@@ -11081,9 +11118,11 @@ function GrantsView({
         }).catch(e => handleFirestoreError(e, OperationType.WRITE, grantsPath));
       }
       if (newGrants.length > 0) {
-        showToast(`Discovered ${newGrants.length} new grant${newGrants.length === 1 ? '' : 's'}${dupeCount > 0 ? ` (${dupeCount} duplicate${dupeCount === 1 ? '' : 's'} skipped — already in your list)` : ''}.`, 'success');
+        showToast(`${more ? 'Added' : 'Discovered'} ${newGrants.length} new grant${newGrants.length === 1 ? '' : 's'}${dupeCount > 0 ? ` (${dupeCount} duplicate${dupeCount === 1 ? '' : 's'} skipped — already in your list)` : ''}.`, 'success');
       } else {
-        showToast('No NEW grants found this run — your list already covers what the AI could verify. Try broadening focus areas or discovery keywords in Settings.', 'info');
+        showToast(more
+          ? 'No further grants found for these keywords — that is everything the AI can verify right now. Try the Federal (Grants.gov) button or broaden your discovery keywords in Settings.'
+          : 'No NEW grants found this run — your list already covers what the AI could verify. Try broadening focus areas or discovery keywords in Settings.', 'info');
       }
     } catch (err: any) {
       console.error(err);
@@ -11264,7 +11303,7 @@ function GrantsView({
             Save Search
           </button>
           <button 
-            onClick={runDiscovery}
+            onClick={() => runDiscovery(false)}
             disabled={isDiscovering}
             className="bg-indigo-600 text-white px-6 py-2 rounded-lg text-sm font-bold uppercase tracking-widest hover:bg-indigo-700 disabled:opacity-50 transition-all flex items-center gap-2 shadow-lg shadow-indigo-100"
           >
@@ -11272,7 +11311,7 @@ function GrantsView({
             {isDiscovering ? 'Searching...' : 'Run Discovery'}
           </button>
           <button
-            onClick={runFederalGrantsSearch}
+            onClick={() => runFederalGrantsSearch(false)}
             disabled={isSearchingFederal}
             title="Searches live Grants.gov federal database — real, verified opportunities only"
             className="bg-emerald-600 text-white px-4 py-2 rounded-lg text-sm font-bold uppercase tracking-widest hover:bg-emerald-700 disabled:opacity-50 transition-all flex items-center gap-2 shadow-lg shadow-emerald-100"
@@ -11280,6 +11319,26 @@ function GrantsView({
             {isSearchingFederal ? <RefreshCw className="animate-spin" size={16} /> : <Landmark size={16} />}
             {isSearchingFederal ? 'Searching...' : 'Federal (Grants.gov)'}
           </button>
+          {grants.length > 0 && (
+            <>
+              <button
+                onClick={() => runDiscovery(true)}
+                disabled={isDiscovering || isSearchingFederal}
+                title="Runs discovery again, excluding every grant already in your tracker"
+                className="flex items-center gap-1.5 px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300 hover:border-indigo-300 hover:text-indigo-600 disabled:opacity-50 transition-colors"
+              >
+                <Plus size={14} /> More grants
+              </button>
+              <button
+                onClick={() => runFederalGrantsSearch(true)}
+                disabled={isDiscovering || isSearchingFederal}
+                title="Fetches the next page of live Grants.gov opportunities"
+                className="flex items-center gap-1.5 px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300 hover:border-emerald-300 hover:text-emerald-600 disabled:opacity-50 transition-colors"
+              >
+                <Plus size={14} /> More federal
+              </button>
+            </>
+          )}
           <button
             onClick={() => setAutopilotOpen(o => !o)}
             className="bg-gradient-to-r from-violet-600 to-indigo-600 text-white px-6 py-2 rounded-lg text-sm font-bold uppercase tracking-widest hover:from-violet-700 hover:to-indigo-700 transition-all flex items-center gap-2 shadow-lg shadow-violet-100"
@@ -14998,7 +15057,12 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
     { title: "Replay This Guide", content: "Click the ? icon at any time to reopen this guide. All steps are always available." }
   ];
 
-  const searchPartners = async () => {
+  // Continuation state — "Find more" walks the next slice instead of
+  // re-running the same query and showing the same organizations again.
+  const [peerPage, setPeerPage] = useState(0);
+  const [partnerRound, setPartnerRound] = useState(0);
+
+  const searchPartners = async (more = false) => {
     setSearching(true);
     setHasSearched(true);
     setSearchElapsed(0);
@@ -15012,15 +15076,18 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
     // Nothing here is generated, so every row is safe to cite or contact.
     if (searchMode === 'peers') {
       try {
+        const nextPage = more ? peerPage + 1 : 0;
         const res: any = await callAI('find-peer-nonprofits', {
           keywords: searchTerm
             ? searchTerm.split(',').map((t: string) => t.trim()).filter(Boolean)
             : ['mediation', 'arbitration', 'dispute resolution', 'conflict resolution', 'restorative justice', 'access to justice'],
           state: stateFilter.trim(),
+          page: nextPage,
+          excludeEins: more ? partners.map((p: any) => p.ein).filter(Boolean) : [],
         }, { timeoutMs: 60_000, signal: controller.signal });
         const peers: any[] = Array.isArray(res?.peers) ? res.peers : [];
         const money = (n: number) => n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `$${Math.round(n / 1000)}k` : `$${n}`;
-        setPartners(peers.map((pr: any) => ({
+        const mapped = peers.map((pr: any) => ({
           name: pr.name,
           type: 'Peer Nonprofit',
           location: [pr.city, pr.state].filter(Boolean).join(', '),
@@ -15031,8 +15098,25 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
           adrFocus: [pr.nteeCode ? `NTEE ${pr.nteeCode}` : 'IRS 990 filed', pr.rulingYear ? `501(c)(3) since ${pr.rulingYear}` : ''].filter(Boolean),
           partnershipPotential: `Real 501(c)(3) in the ADR space. Latest reported revenue ${money(pr.latestRevenue)}${pr.latestAssets ? `, assets ${money(pr.latestAssets)}` : ''} (IRS 990 via ProPublica). Use them to benchmark scale, co-apply on collaborations, or ask who funds their work.`,
           fundingHistory: '',
-        })));
-        if (peers.length === 0) showToast('No peer nonprofits matched. Try broader keywords or clear the state filter.', 'info');
+        }));
+
+        if (mapped.length === 0) {
+          showToast(more
+            ? 'No more peer nonprofits for these keywords — that is the end of the IRS result set.'
+            : 'No peer nonprofits matched. Try broader keywords or clear the state filter.', 'info');
+          if (!more) setPartners([]);
+        } else if (more) {
+          const seen = new Set(partners.map((p: any) => p.ein || p.name));
+          const fresh = mapped.filter((p: any) => !seen.has(p.ein || p.name));
+          setPartners(prev => [...prev, ...fresh]);
+          setPeerPage(nextPage);
+          showToast(fresh.length > 0
+            ? `Added ${fresh.length} more peer nonprofit${fresh.length === 1 ? '' : 's'}.`
+            : 'Those were already on your screen — try different keywords.', fresh.length > 0 ? 'success' : 'info');
+        } else {
+          setPartners(mapped);
+          setPeerPage(nextPage);
+        }
       } catch (err: any) {
         showToast('Peer search failed: ' + (err?.message || 'unknown error'), 'error');
         setPartners([]);
@@ -15051,20 +15135,30 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
         partnerships: 'organizations open to partnerships, in-kind support, or program collaboration'
       };
       const geoScope = stateFilter ? `${stateFilter}, United States` : 'United States';
+      const round = more ? partnerRound + 1 : 1;
       const results = await callAI('find-adr-partners', {
         orgProfile: organization,
         focusAreas: searchTerm || 'ADR, conflict resolution, restorative justice, access to justice, mediation',
         geographicScope: geoScope,
         partnerType: filterType === 'All' ? (searchMode === 'funders' ? 'Foundation' : searchMode === 'schools' ? 'University' : 'all') : filterType,
         searchMode: searchMode,
-        searchModeLabel: modeLabels[searchMode]
+        searchModeLabel: modeLabels[searchMode],
+        round,
+        excludeNames: more ? partners.map((p: any) => p.name).filter(Boolean) : [],
       }, { timeoutMs: 75_000, signal: controller.signal });
-      if (Array.isArray(results)) {
-        // Sort by alignment score
-        const sorted = [...results].sort((a: any, b: any) => (b.alignmentScore || 0) - (a.alignmentScore || 0));
-        setPartners(sorted);
+      const list = Array.isArray(results) ? results : [];
+      const sorted = [...list].sort((a: any, b: any) => (b.alignmentScore || 0) - (a.alignmentScore || 0));
+      if (more) {
+        const seen = new Set(partners.map((p: any) => String(p.name || '').toLowerCase()));
+        const fresh = sorted.filter((p: any) => p?.name && !seen.has(String(p.name).toLowerCase()));
+        setPartners(prev => [...prev, ...fresh]);
+        setPartnerRound(round);
+        showToast(fresh.length > 0
+          ? `Added ${fresh.length} more partner${fresh.length === 1 ? '' : 's'}.`
+          : 'The AI found nothing new beyond what you already have — try different focus areas or a state.', fresh.length > 0 ? 'success' : 'info');
       } else {
-        setPartners([]);
+        setPartners(sorted);
+        setPartnerRound(1);
       }
     } catch (err: any) {
       const msg = String(err?.message || '');
@@ -15075,7 +15169,7 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
       } else {
         showToast('Search failed: ' + msg, 'error');
       }
-      setPartners([]);
+      if (!more) setPartners([]);
     } finally {
       clearInterval(ticker);
       setSearching(false);
@@ -15288,7 +15382,7 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
             <option value="type">Sort: Type</option>
           </select>
           <button
-            onClick={searchPartners}
+            onClick={() => searchPartners(false)}
             disabled={searching}
             className="bg-indigo-600 text-white px-6 py-2.5 rounded-xl text-sm font-bold hover:bg-indigo-700 transition-colors disabled:opacity-50 flex items-center gap-2 whitespace-nowrap cursor-pointer"
           >
@@ -15364,8 +15458,17 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
 
       {!searching && filteredPartners.length > 0 && (
         <>
-          <div className="text-xs text-slate-500 font-medium">
-            Found {filteredPartners.length} ADR partner{filteredPartners.length !== 1 ? 's' : ''}
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="text-xs text-slate-500 font-medium">
+              Found {filteredPartners.length} ADR partner{filteredPartners.length !== 1 ? 's' : ''}
+            </div>
+            <button
+              onClick={() => searchPartners(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:border-indigo-300 hover:text-indigo-600 transition-colors cursor-pointer"
+              title={searchMode === 'peers' ? 'Pull the next page of IRS records' : 'Ask for a different set of organizations'}
+            >
+              <Plus size={12} /> Find more partners
+            </button>
           </div>
           <div className="grid gap-4">
             {filteredPartners.map((partner: any, i: number) => (
