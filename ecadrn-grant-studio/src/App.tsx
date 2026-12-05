@@ -14975,6 +14975,10 @@ function AnalyticsView({ organization, proposals, grants, funders, orgId }: { or
 function AdrNetworkView({ organization, orgId, user }: { organization: any, orgId: string, user: any }) {
   const [partners, setPartners] = useState<any[]>([]);
   const [searching, setSearching] = useState(false);
+  // A partner search can take a while on the free AI tier, so the button shows
+  // elapsed seconds and can be cancelled instead of spinning forever.
+  const [searchElapsed, setSearchElapsed] = useState(0);
+  const searchAbortRef = useRef<AbortController | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
   const [filterType, setFilterType] = useState('All');
   const [searchTerm, setSearchTerm] = useState('');
@@ -14997,6 +15001,12 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
   const searchPartners = async () => {
     setSearching(true);
     setHasSearched(true);
+    setSearchElapsed(0);
+    searchAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+    const startedAt = Date.now();
+    const ticker = setInterval(() => setSearchElapsed(Math.round((Date.now() - startedAt) / 1000)), 1000);
 
     // Peer nonprofits: real 501(c)(3)s pulled straight from IRS 990 data.
     // Nothing here is generated, so every row is safe to cite or contact.
@@ -15007,7 +15017,7 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
             ? searchTerm.split(',').map((t: string) => t.trim()).filter(Boolean)
             : ['mediation', 'arbitration', 'dispute resolution', 'conflict resolution', 'restorative justice', 'access to justice'],
           state: stateFilter.trim(),
-        });
+        }, { timeoutMs: 60_000, signal: controller.signal });
         const peers: any[] = Array.isArray(res?.peers) ? res.peers : [];
         const money = (n: number) => n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `$${Math.round(n / 1000)}k` : `$${n}`;
         setPartners(peers.map((pr: any) => ({
@@ -15027,6 +15037,7 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
         showToast('Peer search failed: ' + (err?.message || 'unknown error'), 'error');
         setPartners([]);
       } finally {
+        clearInterval(ticker);
         setSearching(false);
       }
       return;
@@ -15047,7 +15058,7 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
         partnerType: filterType === 'All' ? (searchMode === 'funders' ? 'Foundation' : searchMode === 'schools' ? 'University' : 'all') : filterType,
         searchMode: searchMode,
         searchModeLabel: modeLabels[searchMode]
-      });
+      }, { timeoutMs: 75_000, signal: controller.signal });
       if (Array.isArray(results)) {
         // Sort by alignment score
         const sorted = [...results].sort((a: any, b: any) => (b.alignmentScore || 0) - (a.alignmentScore || 0));
@@ -15056,9 +15067,17 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
         setPartners([]);
       }
     } catch (err: any) {
-      showToast('Search failed: ' + err.message, 'error');
+      const msg = String(err?.message || '');
+      if (/too long|timed out|timeout/i.test(msg)) {
+        showToast('The AI partner search timed out. Try the "Peer Nonprofits (IRS)" mode — it is instant and needs no AI.', 'error');
+      } else if (/cancel/i.test(msg)) {
+        showToast('Search cancelled.', 'info');
+      } else {
+        showToast('Search failed: ' + msg, 'error');
+      }
       setPartners([]);
     } finally {
+      clearInterval(ticker);
       setSearching(false);
     }
   };
@@ -15142,9 +15161,30 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
 
   const filteredPartners = partners.filter((p: any) => {
     if (filterType !== 'All' && p.type !== filterType) return false;
-    if (stateFilter) {
-      const loc = (p.location || '').toLowerCase();
-      if (!loc.includes(stateFilter.toLowerCase())) return false;
+    if (stateFilter.trim()) {
+      // Match the state segment of "City, ST" (plus full names), so a filter of
+      // "IN" cannot match "Austin, TX" the way a bare substring test did.
+      const want = stateFilter.trim().toLowerCase();
+      const loc = String(p.location || '').toLowerCase();
+      const statePart = loc.includes(',') ? loc.split(',').pop()!.trim() : loc;
+      const fullNames: Record<string, string> = {
+        alabama:'al', alaska:'ak', arizona:'az', arkansas:'ar', california:'ca', colorado:'co',
+        connecticut:'ct', delaware:'de', florida:'fl', georgia:'ga', hawaii:'hi', idaho:'id',
+        illinois:'il', indiana:'in', iowa:'ia', kansas:'ks', kentucky:'ky', louisiana:'la',
+        maine:'me', maryland:'md', massachusetts:'ma', michigan:'mi', minnesota:'mn',
+        mississippi:'ms', missouri:'mo', montana:'mt', nebraska:'ne', nevada:'nv',
+        'new hampshire':'nh', 'new jersey':'nj', 'new mexico':'nm', 'new york':'ny',
+        'north carolina':'nc', 'north dakota':'nd', ohio:'oh', oklahoma:'ok', oregon:'or',
+        pennsylvania:'pa', 'rhode island':'ri', 'south carolina':'sc', 'south dakota':'sd',
+        tennessee:'tn', texas:'tx', utah:'ut', vermont:'vt', virginia:'va', washington:'wa',
+        'west virginia':'wv', wisconsin:'wi', wyoming:'wy', 'district of columbia':'dc',
+      };
+      const wantCode = fullNames[want] || want;
+      if (wantCode.length === 2) {
+        if (statePart !== wantCode) return false;
+      } else if (!loc.includes(want)) {
+        return false;
+      }
     }
     return true;
   }).sort((a: any, b: any) => {
@@ -15255,6 +15295,11 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
             {searching ? <><Loader2 size={16} className="animate-spin" /> Searching...</> : <><Network size={16} /> Find Partners</>}
           </button>
         </div>
+        {searchMode !== 'peers' && (
+          <p className="text-[11px] text-slate-400 dark:text-slate-500 text-center pt-3">
+            AI partner search runs on a free-tier model, so expect 15-40 seconds. The "Peer Nonprofits (IRS)" mode returns real 990 records instantly.
+          </p>
+        )}
         {!hasSearched && (
           <p className="text-sm text-slate-500 text-center py-4">
             {searchMode === 'peers' ? 'Real 501(c)(3)s working in ADR, mediation and access to justice — pulled live from IRS 990 filings (no AI, no guessing).' :
@@ -15271,14 +15316,49 @@ function AdrNetworkView({ organization, orgId, user }: { organization: any, orgI
         <div className="flex items-center justify-center py-16">
           <div className="flex flex-col items-center gap-3">
             <Loader2 size={32} className="animate-spin text-indigo-500" />
-            <p className="text-sm text-slate-500 dark:text-slate-400">Searching the web for ADR partners...</p>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              {searchMode === 'peers'
+                ? 'Pulling real 501(c)(3) records from IRS 990 data...'
+                : `Searching for ADR partners... ${searchElapsed}s`}
+            </p>
+            <p className="text-[11px] text-slate-400 dark:text-slate-500">
+              {searchMode === 'peers' ? 'Usually under 15 seconds.' : 'Usually 15-40 seconds. It stops itself at 75s.'}
+            </p>
+            <button
+              onClick={() => searchAbortRef.current?.abort()}
+              className="mt-1 text-xs font-bold text-slate-500 dark:text-slate-400 hover:text-rose-600 underline underline-offset-2 cursor-pointer"
+            >
+              Cancel
+            </button>
           </div>
         </div>
       )}
 
       {hasSearched && !searching && filteredPartners.length === 0 && (
         <div className="text-center py-16">
-          <EmptyState icon={Users} title="No partners found" description="Try a different search query or adjust your filters." />
+          {partners.length > 0 ? (
+            <div className="flex flex-col items-center gap-3">
+              <EmptyState
+                icon={Users}
+                title={`${partners.length} partner${partners.length !== 1 ? 's' : ''} found, hidden by your filters`}
+                description={`The type filter is "${filterType}"${stateFilter.trim() ? ` and the state filter is "${stateFilter.trim()}"` : ''}.`}
+              />
+              <button
+                onClick={() => { setFilterType('All'); setStateFilter(''); }}
+                className="text-xs font-bold text-indigo-600 hover:underline cursor-pointer"
+              >
+                Clear filters and show all {partners.length}
+              </button>
+            </div>
+          ) : (
+            <EmptyState
+              icon={Users}
+              title="No partners found"
+              description={searchMode === 'peers'
+                ? 'No IRS records matched. Try broader keywords, or clear the state filter.'
+                : 'Try a different focus area or clear the state filter. If the AI search keeps timing out, the "Peer Nonprofits (IRS)" mode returns real records instantly.'}
+            />
+          )}
         </div>
       )}
 

@@ -84,20 +84,31 @@ export function setPreferredAIModel(id: string) {
   localStorage.setItem(AI_MODEL_PREF_KEY, id);
 }
 
-export async function callAI<T = any>(action: string, data: any): Promise<T> {
+export async function callAI<T = any>(
+  action: string,
+  data: any,
+  opts: { timeoutMs?: number; signal?: AbortSignal } = {}
+): Promise<T> {
   const headers = await getAuthHeaders();
+  const timeoutMs = opts.timeoutMs ?? 150_000;
+  // Combine the per-call ceiling with any caller-supplied cancel signal.
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const signal = opts.signal ? AbortSignal.any([timeoutSignal, opts.signal]) : timeoutSignal;
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}/ai/${action}`, {
       method: 'POST',
       headers,
       // Hard client-side ceiling: the worker chain has its own ~110s budget.
-      signal: AbortSignal.timeout(150_000),
+      signal,
       body: JSON.stringify({ ...data, model: getPreferredAIModel() }),
     });
   } catch (e: any) {
-    if (e?.name === 'TimeoutError' || e?.name === 'AbortError') {
-      throw new Error('The AI took too long to respond. Please try again — the request was cancelled after 2.5 minutes.');
+    if (e?.name === 'TimeoutError') {
+      throw new Error(`The AI took too long to respond (cancelled after ${Math.round(timeoutMs / 1000)}s). Please try again.`);
+    }
+    if (e?.name === 'AbortError') {
+      throw new Error('Search cancelled.');
     }
     throw e;
   }

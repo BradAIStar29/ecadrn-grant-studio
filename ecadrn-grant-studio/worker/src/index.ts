@@ -31,7 +31,7 @@ const FIREBASE_JWKS = createRemoteJWKSet(
 
 type ActionCategory = 'research' | 'writing' | 'analysis' | 'chat' | 'utility';
 
-const ACTION_CONFIG: Record<string, { model: string; temperature: number; category: ActionCategory; maxTokens: number; useSearch: boolean }> = {
+const ACTION_CONFIG: Record<string, { model: string; temperature: number; category: ActionCategory; maxTokens: number; useSearch: boolean; timeoutMs?: number; thinkingBudget?: number }> = {
   'generate-draft':          { model: 'gemini-3.8-flash', temperature: 0.75, category: 'writing',  maxTokens: 16384, useSearch: false },
   'agent-write-proposal':    { model: 'gemini-3.8-flash', temperature: 0.8,  category: 'writing',  maxTokens: 32768, useSearch: false },
   'reformat-proposal':       { model: 'gemini-3.8-flash', temperature: 0.35, category: 'writing',  maxTokens: 32768, useSearch: false },
@@ -45,7 +45,7 @@ const ACTION_CONFIG: Record<string, { model: string; temperature: number; catego
   'discover-foundations':   { model: 'gemini-3.8-flash', temperature: 0.2,  category: 'research', maxTokens: 16384, useSearch: false },
   'discover-grants':         { model: 'gemini-3.8-flash', temperature: 0.3,  category: 'research', maxTokens: 16384, useSearch: true  },
   'autopilot-search':        { model: 'gemini-3.8-flash', temperature: 0.3,  category: 'research', maxTokens: 16384, useSearch: true  },
-  'find-adr-partners':       { model: 'gemini-3.8-flash', temperature: 0.3,  category: 'research', maxTokens: 16384, useSearch: true  },
+  'find-adr-partners':       { model: 'gemini-3.8-flash', temperature: 0.3,  category: 'research', maxTokens: 6000,  useSearch: true, timeoutMs: 45000, thinkingBudget: 0 },
   'align-grant-ecadrn':      { model: 'gemini-3.8-flash', temperature: 0.3,  category: 'analysis', maxTokens: 8192,  useSearch: false },
   'align-to-funder':         { model: 'gemini-3.8-flash', temperature: 0.5,  category: 'analysis', maxTokens: 8192,  useSearch: false },
   'compare-proposals':       { model: 'gemini-3.8-flash', temperature: 0.4,  category: 'analysis', maxTokens: 16384, useSearch: false },
@@ -1693,60 +1693,50 @@ Return JSON with:
 Voice Profile: ${JSON.stringify(data.voiceProfile || {}).slice(0, 2000)}
 Content: ${data.content || ''}`;
     case 'find-adr-partners':
-      return `You are a research specialist in Alternative Dispute Resolution (ADR) organizations, university programs, and educational institutions in the United States. You have access to web search — USE IT EXTENSIVELY to find REAL organizations.
+      return `You are a research specialist in Alternative Dispute Resolution (ADR) organizations, university programs, and funders in the United States.
 
-TASK: Search the web to identify REAL, VERIFIABLE organizations, school programs, and schools in the US that have donated to, sponsored, or partnered with nonprofits like ECADRN. Focus on finding potential funding partners and collaboration opportunities.
+TASK: Identify REAL, VERIFIABLE US organizations that fund, sponsor, or partner with nonprofits like ECADRN.
 
-SEARCH INSTRUCTIONS — perform these searches:
-1. Search for "university dispute resolution program funding nonprofit" and "law school ADR clinic community partnership"
-2. Search for "community mediation center grant funding" and "bar association dispute resolution section nonprofit support"
-3. Search for foundations that specifically fund ADR, restorative justice, or conflict resolution work
-4. Search for "alternative dispute resolution education program donation" and "restorative justice university program funding"
-5. Search for state-level ADR offices and government programs that support community mediation
-6. Search for professional associations (ACR, ABA Section of Dispute Resolution, etc.) that offer grants or partnerships
-7. For each result, search for their specific funding/partnership history with nonprofits
-8. Search for "ADR nonprofit funding sources" and "conflict resolution organization grants"
+SEARCH BUDGET — at most 3 web searches, then answer. Speed matters more than volume:
+1. "university law school dispute resolution program" + "community mediation center"
+2. foundations that fund ADR, restorative justice, or conflict resolution
+3. the specific partner type and focus areas below
 
-SEARCH PARAMETERS:
-Organization profile: ${JSON.stringify(data.orgProfile || {}).slice(0, 3000)}
+PARAMETERS:
 Focus areas: ${data.focusAreas || 'ADR, conflict resolution, restorative justice, access to justice, mediation, peer mediation'}
 Geographic scope: ${data.geographicScope || 'United States'}
 Partner type: ${data.partnerType || 'all'}
 Search mode: ${data.searchMode || 'all'} — ${data.searchModeLabel || 'Find all types of partners'}
+Organization profile: ${JSON.stringify(data.orgProfile || {}).slice(0, 1500)}
 
-If searchMode is 'funders', PRIORITIZE organizations with a known history of donating to or funding ADR nonprofits.
-If searchMode is 'schools', PRIORITIZE universities, law schools, and educational programs that have sponsored or partnered with ADR nonprofits.
-If searchMode is 'partnerships', PRIORITIZE organizations open to program collaboration, in-kind support, and research partnerships.
-
-ECADRN MISSION: Equity Center for Alternative Dispute Resolution & Negotiation — supports early-career ADR professionals through structural equity, trauma-informed mediation, peer networks, access to justice, restorative circle spaces, and professional empowerment.
+If searchMode is 'funders', prioritize organizations with a known history of funding ADR nonprofits.
+If searchMode is 'schools', prioritize universities, law schools and educational programs that sponsor ADR work.
+If searchMode is 'partnerships', prioritize organizations open to program collaboration and in-kind support.
 
 ⚠️ STRICT ANTI-HALLUCINATION RULES:
-1. ONLY include organizations that ACTUALLY EXIST and can be verified via web search. Include real names, real websites, real programs.
-2. Do NOT invent organizations or programs. If you are not certain an organization exists, exclude it.
-3. Include REAL contact information found via web search — websites, email addresses, phone numbers, program directors if known.
-4. Focus on US-based institutions: universities with ADR/mediation clinics, law schools with dispute resolution programs, community mediation centers, bar association dispute resolution sections, state ADR offices, and foundations that fund ADR work.
-5. For each result, explain HOW they could support ECADRN — funding, partnership, in-kind support, program collaboration, internship hosting, research collaboration.
-6. Include specific details about past funding or partnerships with ADR nonprofits if found via web search.
-7. Prioritize organizations that have a HISTORY of donating to or funding nonprofits in the ADR/conflict resolution space.
+1. ONLY include organizations you are confident actually exist. Never invent a name, URL, or program.
+2. If web search is unavailable, include only well-known organizations you are certain of and set "verified": false.
+3. Websites must be real domains you are confident about. If unsure of a URL, use "" rather than guessing.
 
-OUTPUT FORMAT — Respond ONLY with this exact JSON (strictly valid, no markdown fences):
+OUTPUT — Respond ONLY with a valid JSON array of AT MOST 8 organizations (fewer is fine, never more):
 [
   {
-    "name": "string — real organization/school/program name",
+    "name": "real organization name",
     "type": "University | Law School | Community Organization | Bar Association | Government Office | Foundation | Professional Association",
-    "website": "string — real URL verified via web search",
-    "location": "string — city, state",
-    "programOrDepartment": "string — specific ADR/dispute resolution program or department name",
-    "adrFocus": ["string — ADR-related focus areas"],
-    "fundingHistory": "string — known history of funding or supporting ADR nonprofits found via web search, or 'No public funding history found'",
-    "contactInfo": "string — email, phone, or contact page URL if known from web search",
-    "partnershipPotential": "string — 2-3 sentences on how ECADRN could partner with or seek funding from this organization",
-    "alignmentScore": number — 0-100 how well aligned with ECADRN mission,
-    "verified": boolean,
-    "fundingType": "string — 'Direct Grant' | 'Sponsorship' | 'Partnership' | 'In-kind Support' | 'Program Collaboration' | 'Internship/Training' | 'Unknown'",
-    "estimatedFundingRange": "string — estimated or known funding range, e.g., '$5,000-$25,000' or 'Unknown'"
+    "website": "real URL or empty string",
+    "location": "city, state",
+    "programOrDepartment": "specific ADR program or department",
+    "adrFocus": ["2-3 short focus areas"],
+    "fundingHistory": "known funding/partnership history, or 'No public funding history found'",
+    "contactInfo": "email, phone or contact page if known, else empty string",
+    "partnershipPotential": "2 sentences on how ECADRN could partner with or seek funding from them",
+    "alignmentScore": 0-100,
+    "verified": true | false,
+    "fundingType": "Direct Grant | Sponsorship | Partnership | In-kind Support | Program Collaboration | Internship/Training | Unknown",
+    "estimatedFundingRange": "$5,000-$25,000 or Unknown"
   }
-]`;
+]
+Keep every string short (under 25 words). Do not pad the list to reach 8.`;
 
 // ── New AI Actions (Phase 2) ─────────────────────────────────────────────
 
@@ -2282,6 +2272,17 @@ function normalizeParsed(action: string, parsed: any): any {
     parsed.comparison = parsed.mergedRecommendation || parsed.reasoning || '';
   }
 
+  // Array actions: models sometimes wrap the list in an object
+  // ({"partners": [...]}) even when asked for a bare array. Unwrapping here
+  // stops a perfectly good, slow-to-produce answer from being thrown away as
+  // "Expected array response" — which looked to the user like an empty result.
+  const ARRAY_ACTIONS = ['discover-grants', 'autopilot-search', 'find-adr-partners', 'generate-budget', 'generate-timeline'];
+  if (ARRAY_ACTIONS.includes(action) && parsed && !Array.isArray(parsed) && typeof parsed === 'object') {
+    for (const key of ['partners', 'organizations', 'orgs', 'grants', 'results', 'data', 'items', 'timeline', 'budget', 'sections']) {
+      if (Array.isArray((parsed as any)[key])) { parsed = (parsed as any)[key]; break; }
+    }
+  }
+
   return parsed;
 }
 
@@ -2426,7 +2427,7 @@ async function verifyFirebaseToken(token: string, projectId: string): Promise<an
 async function runGeneration(
   ai: GoogleGenAI,
   prompt: string,
-  config: { model: string; temperature: number; maxTokens: number; useSearch: boolean; category?: ActionCategory },
+  config: { model: string; temperature: number; maxTokens: number; useSearch: boolean; category?: ActionCategory; timeoutMs?: number; thinkingBudget?: number },
   useJsonMode: boolean
 ): Promise<string> {
   const generationConfig: any = {
@@ -2447,7 +2448,9 @@ async function runGeneration(
   // Gemini 3.x thinking budget — drafting keeps the default (high) for max
   // quality; faster actions drop to low/medium to stay well inside timeouts.
   const cat = (config as any).category as ActionCategory | undefined;
-  if (cat === 'research' || cat === 'chat' || cat === 'utility') {
+  if (typeof config.thinkingBudget === 'number') {
+    generationConfig.config.thinkingConfig = { thinkingBudget: config.thinkingBudget };
+  } else if (cat === 'research' || cat === 'chat' || cat === 'utility') {
     generationConfig.config.thinkingConfig = { thinkingLevel: 'low' };
   } else if (cat === 'analysis') {
     generationConfig.config.thinkingConfig = { thinkingLevel: 'medium' };
@@ -2462,15 +2465,30 @@ async function runGeneration(
   generationPromise.catch((err: any) => console.warn('Background generation completed/failed after timeout:', err?.message || err));
 
   // Scaled timeouts: full proposals (16k+ output tokens) take 40s+ on 3.x —
-  // give them 2 minutes; search-grounded calls 60s; everything else 30s.
+  // give them 100s; search-grounded calls 45s; everything else 30s. An action
+  // may override this (e.g. the ADR partner search), and knowledge-only
+  // retries get a tighter cap so one slow tier cannot eat the whole budget.
   let timeoutMs = 30000;
-  if (config.useSearch) timeoutMs = 60000;
-  else if (config.maxTokens >= 16384) timeoutMs = 120000;
+  if (config.useSearch) timeoutMs = 45000;
+  else if (config.maxTokens >= 16384) timeoutMs = 100000;
+  if (typeof config.timeoutMs === 'number' && config.timeoutMs > 0) timeoutMs = config.timeoutMs;
   const timeoutPromise = new Promise<never>((_, reject) => {
     setTimeout(() => reject(new Error('TIMEOUT')), timeoutMs);
   });
 
-  const res = await Promise.race([generationPromise, timeoutPromise]);
+  let res: any;
+  try {
+    res = await Promise.race([generationPromise, timeoutPromise]);
+  } catch (err: any) {
+    const msg = String(err?.message || '');
+    if (generationConfig.config.thinkingConfig && /thinking/i.test(msg)) {
+      console.warn(`Model ${config.model} rejected the thinking config (${msg.slice(0, 80)}) — retrying without it`);
+      delete generationConfig.config.thinkingConfig;
+      res = await Promise.race([ai.models.generateContent(generationConfig), timeoutPromise]);
+    } else {
+      throw err;
+    }
+  }
   const text = res.text?.trim() || '';
   if (!text) {
     // Gemini can return an empty candidate (MALFORMED_FUNCTION_CALL, SAFETY,
@@ -2734,7 +2752,7 @@ export default {
                   const degradedPrompt = `${prompt}\n\nNOTE: Web search grounding is temporarily unavailable (quota). Base your answer ONLY on your existing knowledge. For anything you cannot verify, say so explicitly and mark researchConfidence (or equivalent confidence field) as "low". Do NOT invent specific statistics, URLs, or dates.`;
                   // JSON mode is safe here (no search tool attached) and prevents
                   // empty MALFORMED_FUNCTION_CALL responses on some models.
-                  resultText = await runGeneration(tierAi, degradedPrompt, { ...tierConfig, useSearch: false }, true);
+                  resultText = await runGeneration(tierAi, degradedPrompt, { ...tierConfig, useSearch: false, timeoutMs: 40000 }, true);
                   if (resultText) {
                     searchDegraded = true;
                     tierSucceeded = true;
